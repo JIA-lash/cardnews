@@ -1,0 +1,177 @@
+'use strict'
+// 웹 버전 전용: 맥 앱(main.swift)이 하던 일 — 보관·사진 넣기·영상 장면·PNG 저장 — 을 브라우저가 대신한다.
+// 사진과 작업은 이 브라우저 안(IndexedDB)에만 있고 어디로도 보내지 않는다.
+;(() => {
+  const PW = 1080, PH = 1350, MAXPX = 2700, V = document.currentScript.src.split('?')[1] || ''
+  const FONTS = [['느좋체 B', 'neujot-b'], ['느좋체 R', 'neujot-r'], ['신야르체 B', 'shinyar-b'], ['신야르체 R', 'shinyar-r']]
+  const fontURL = n => new URL(`fonts/${n}.woff2`, document.baseURI).href
+  const fail = m => { throw new Error(m) }
+
+  /* 보관함 */
+  const db = new Promise((ok, no) => { const r = indexedDB.open('jia-cardnews', 1); r.onupgradeneeded = () => { for (const s of ['docs', 'images', 'videos']) r.result.createObjectStore(s) }; r.onsuccess = () => ok(r.result); r.onerror = () => no(new Error('이 브라우저에는 저장할 수 없어요. 시크릿 창이면 일반 창에서 열어 주세요')) })
+  const tx = async (s, mode, f) => { const d = await db; return new Promise((ok, no) => { const t = d.transaction(s, mode), q = f(t.objectStore(s)); t.oncomplete = () => ok(q?.result); t.onerror = t.onabort = () => no(new Error(t.error?.name === 'QuotaExceededError' ? '컴퓨터에 남은 자리가 모자라요' : '저장하지 못했어요')) }) }
+  const put = (s, k, v) => tx(s, 'readwrite', o => o.put(v, k)), get = (s, k) => tx(s, 'readonly', o => o.get(k)), del = (s, k) => tx(s, 'readwrite', o => o.delete(k)), all = s => tx(s, 'readonly', o => o.getAll()), keys = s => tx(s, 'readonly', o => o.getAllKeys())
+  const urls = new Map(), files = new Map(), uid = () => crypto.randomUUID()
+  const keep = async (name, blob) => { await put('images', name, blob); urls.set(name, URL.createObjectURL(blob)) }
+  const ready = (async () => {
+    const [ks, bs, docs, vs] = [await keys('images'), await all('images'), await all('docs'), await keys('videos')], txt = docs.join('')
+    for (let i = 0; i < ks.length; i++) txt.includes(ks[i]) ? urls.set(ks[i], URL.createObjectURL(bs[i])) : await del('images', ks[i]) // 아무 작업에도 안 쓰는 사진은 비운다
+    for (const v of vs) if (!txt.includes(v)) await del('videos', v)
+    navigator.storage?.persist?.()
+  })()
+
+  /* 사진·영상 */
+  const toBlob = (c, type, q) => new Promise((ok, no) => c.toBlob(b => b ? ok(b) : no(new Error('사진을 저장하지 못했어요')), type, q))
+  function canvas(w, h) { const c = document.createElement('canvas'); c.width = w; c.height = h; return c }
+  function shrink(src, w, h, max) { const k = Math.min(1, max / Math.max(w, h)), c = canvas(Math.round(w * k), Math.round(h * k)), g = c.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(src, 0, 0, c.width, c.height); return c }
+  function seeThrough(src, w, h) { const c = canvas(120, 120), g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(src, 0, 0, w, h, 0, 0, 120, 120); const d = g.getImageData(0, 0, 120, 120).data; for (let i = 3; i < d.length; i += 4) if (d[i] < 250) return true; return false }
+  async function store(c, png) { const name = uid() + (png ? '.png' : '.jpg'); await keep(name, await toBlob(c, png ? 'image/png' : 'image/jpeg', .93)); return { src: name, w: c.width, h: c.height } }
+  const lib = src => new Promise((ok, no) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = () => no(new Error('아이폰 사진을 바꾸는 도구를 불러오지 못했어요. 인터넷을 확인해 주세요')); document.head.append(s) })
+  async function fromHeic(f) { if (!window.heic2any) await lib('lib/heic2any.min.js?' + V); try { const b = await heic2any({ blob: f, toType: 'image/jpeg', quality: .95 }); return Array.isArray(b) ? b[0] : b } catch { fail('이 아이폰 사진은 열지 못했어요. JPG로 바꿔서 넣어 주세요') } }
+  async function openVideo(file) {
+    const v = document.createElement('video'); v.muted = true; v.playsInline = true; v.preload = 'auto'; v.src = URL.createObjectURL(file)
+    await new Promise((ok, no) => { v.onloadeddata = ok; v.onerror = () => no(new Error('이 영상은 브라우저가 열지 못해요. MP4(H.264)로 저장해서 다시 넣어 주세요')); setTimeout(() => no(new Error('영상을 여는 데 너무 오래 걸려요. 더 짧은 영상으로 해 보세요')), 30000) })
+    if (!v.videoWidth) fail('이 영상은 화면을 읽지 못해요. MP4(H.264)로 저장해서 다시 넣어 주세요'); return v
+  }
+  let vid = null
+  async function frame(id, t, max) {
+    if (vid?.id !== id) { const f = files.get(id) || await get('videos', id); if (!f) fail('영상 파일이 없어요. 다시 넣어 주세요'); vid = { id, v: await openVideo(f) } }
+    const v = vid.v; t = Math.min(t, Math.max(0, v.duration - .05))
+    if (Math.abs(v.currentTime - t) > .001) await new Promise((ok, no) => { v.onseeked = ok; setTimeout(() => no(new Error('장면을 찾지 못했어요')), 15000); v.currentTime = t })
+    return shrink(v, v.videoWidth, v.videoHeight, max)
+  }
+  async function bring(id) {
+    const f = files.get(id) || fail('파일을 찾지 못했어요'), title = f.name.replace(/\.[^.]+$/, '')
+    if (f.type.startsWith('video/') || /\.(mov|mp4|m4v|webm)$/i.test(f.name)) {
+      const v = await openVideo(f); vid = { id, v }; const r = await store(await frame(id, v.duration / 2, 700), false)
+      try { await put('videos', id, f) } catch {} // 너무 크면 이번에 열어 둔 동안만 쓴다
+      return { ...r, video: id, dur: v.duration, name: title }
+    }
+    let b = f, im
+    try { im = await createImageBitmap(b) } catch { if (!/hei[cf]/i.test(f.type + f.name)) fail('사진이나 영상 파일이 아니에요'); im = await createImageBitmap(await fromHeic(f)) }
+    const png = !/jpe?g/i.test(b.type) && seeThrough(im, im.width, im.height)
+    return { ...await store(shrink(im, im.width, im.height, MAXPX), png), name: title }
+  }
+  const tokens = fs => [...fs].map(f => { const id = uid(); files.set(id, f); return id })
+  const choose = (accept, multiple) => new Promise(ok => { const i = document.createElement('input'); i.type = 'file'; i.accept = accept; i.multiple = multiple; i.onchange = () => ok([...i.files]); i.oncancel = () => ok([]); i.click() })
+
+  /* 그림으로 저장: 화면과 같은 카드를 SVG에 담아 캔버스에 옮긴다 */
+  const dataURL = b => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = no; r.readAsDataURL(b) })
+  const memo = new Map(), once = (k, f) => { if (!memo.has(k)) memo.set(k, f()); return memo.get(k) }
+  const cssText = () => once('css', async () => (await fetch('card.css?' + V)).text())
+  const fontData = n => once('f' + n, async () => dataURL(await (await fetch(fontURL(n))).blob()))
+  async function render(json) {
+    const c = drawCard(JSON.parse(json)), pics = new Map()
+    for (const im of c.querySelectorAll('img')) { const name = [...urls].find(([, u]) => u === im.src)?.[0] || fail('사진을 찾지 못했어요'); if (!pics.has(name)) pics.set(name, await dataURL(await get('images', name))); im.src = pics.get(name) }
+    let css = await cssText(); for (const [f, n] of FONTS) if (json.includes(f) || f === '느좋체 R') css += `@font-face{font-family:"${f}";src:url(${await fontData(n)}) format("woff2");font-weight:400}`
+    const box = document.createElement('div'); box.setAttribute('xmlns', 'http://www.w3.org/1999/xhtml'); const st = document.createElement('style'); st.textContent = css; box.append(st, c)
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${PW}" height="${PH}"><foreignObject width="100%" height="100%">${new XMLSerializer().serializeToString(box)}</foreignObject></svg>`
+    const im = new Image(); im.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg)
+    await im.decode().catch(() => fail('그림을 만들지 못했어요'))
+    const cv = canvas(PW, PH), g = cv.getContext('2d', { willReadFrequently: true }); let last = ''
+    for (let i = 0; i < 12; i++) { // 글씨체·사진이 다 들어와 그림이 더 안 바뀔 때까지
+      g.clearRect(0, 0, PW, PH); g.drawImage(im, 0, 0); const d = g.getImageData(0, 0, PW, PH).data; let h = 0; for (let k = 0; k < d.length; k += 52) h = (h * 31 + d[k] + d[k + 1] * 7 + d[k + 2] * 13) | 0
+      if (i > 1 && String(h) === last) break; last = String(h); await new Promise(r => setTimeout(r, 90))
+    }
+    return toBlob(cv, 'image/png')
+  }
+  const CRC = new Uint32Array(256).map((_, n) => { for (let k = 0; k < 8; k++) n = n & 1 ? 0xEDB88320 ^ (n >>> 1) : n >>> 1; return n })
+  async function zip(list) {
+    const out = [], dir = []; let at = 0; const enc = new TextEncoder(), now = new Date(), tm = now.getHours() << 11 | now.getMinutes() << 5 | now.getSeconds() >> 1, dt = now.getFullYear() - 1980 << 9 | now.getMonth() + 1 << 5 | now.getDate()
+    for (const [name, blob] of list) {
+      const b = new Uint8Array(await blob.arrayBuffer()), n = enc.encode(name); let c = -1; for (let i = 0; i < b.length; i++) c = CRC[(c ^ b[i]) & 255] ^ (c >>> 8); c = ~c >>> 0
+      const core = v => { v.setUint16(0, 20, true); v.setUint16(2, 0x800, true); v.setUint16(6, tm, true); v.setUint16(8, dt, true); v.setUint32(10, c, true); v.setUint32(14, b.length, true); v.setUint32(18, b.length, true); v.setUint16(22, n.length, true) }
+      const h = new Uint8Array(30), d = new Uint8Array(46); new DataView(h.buffer).setUint32(0, 0x04034b50, true); core(new DataView(h.buffer, 4))
+      const dv = new DataView(d.buffer); dv.setUint32(0, 0x02014b50, true); dv.setUint16(4, 20, true); core(new DataView(d.buffer, 6)); dv.setUint32(42, at, true)
+      out.push(h, n, b); dir.push(d, n); at += 30 + n.length + b.length
+    }
+    const e = new Uint8Array(22), v = new DataView(e.buffer), size = dir.reduce((a, b) => a + b.length, 0); v.setUint32(0, 0x06054b50, true); v.setUint16(8, list.length, true); v.setUint16(10, list.length, true); v.setUint32(12, size, true); v.setUint32(16, at, true)
+    return new Blob([...out, ...dir, e], { type: 'application/zip' })
+  }
+  const safe = s => s.replace(/[\\/:*?"<>|]/g, '-').replace(/[. ]+$/, '') || '카드뉴스'
+  function down(blob, name) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000) }
+
+  const CMD = {
+    import: o => bring(o.path),
+    frame: async o => { const c = await frame(o.path, o.t, o.keep ? MAXPX : 640); return o.keep ? store(c, false) : c.toDataURL('image/jpeg', .75) },
+    save: o => put('docs', o.id, o.json),
+    list: async () => { if (!localStorage.jiaSeeded) { if (!(await keys('docs')).length) for (const d of samples()) await put('docs', d.id, JSON.stringify(d)); localStorage.jiaSeeded = 1 } return all('docs') },
+    trash: o => del('docs', o.id),
+    pref: () => localStorage.jiaPref || '{}', setPref: o => { localStorage.jiaPref = o.json },
+    layerCopied: o => { lastCopy = o.text }, copyText: o => navigator.clipboard.writeText(o.text),
+    fonts: () => FONTS.map(([f, n]) => ({ f, n: f, ko: true, files: [{ i: fontURL(n), w: 400 }] })),
+    pick: async () => tokens(await choose('image/*,video/*,.heic,.heif,.mov', true)),
+    export: async o => {
+      const out = []; for (let i = 0; i < o.slides.length; i++) { out.push([safe(o.names[i]) + '.png', await render(o.slides[i])]); exported(i + 1, o.slides.length) }
+      if (out.length === 1) down(out[0][1], out[0][0]); else down(await zip(out), safe(o.name) + '.zip')
+      return true
+    }
+  }
+  window.JIA_WEB = { img: s => urls.get(s) || '', render, zip, tokens, get }
+  const post = async m => { await ready; return (CMD[m.cmd] || (() => fail('모르는 명령: ' + m.cmd)))(m) }
+  Object.defineProperty(window, 'webkit', { value: { messageHandlers: { app: { postMessage: post } } }, configurable: true })
+
+  /* 단축키·복사·끌어다 놓기 (맥 앱에서는 메뉴가 하던 일) */
+  let lastCopy = null
+  const modal = () => document.querySelector('dialog[open]')
+  addEventListener('keydown', e => {
+    if (!(e.ctrlKey || e.metaKey) || e.altKey || modal()) return
+    const f = { KeyZ: () => e.shiftKey ? redo() : undo(), KeyY: redo, KeyD: dupLayers, KeyS: () => e.shiftKey ? exportOne() : exportAll(), KeyO: openList }[e.code]
+    if (f && !(/^(KeyZ|KeyY)$/.test(e.code) && !editing && /^(INPUT|TEXTAREA)$/.test(document.activeElement?.tagName) && document.activeElement.type !== 'range')) { e.preventDefault(); f() }
+  })
+  addEventListener('copy', e => { if (modal() || !copyLayers()) return; e.preventDefault(); e.clipboardData.setData('text/plain', lastCopy = clip.filter(l => l.t === 'text').map(plain).join('\n') || ' ') })
+  addEventListener('paste', e => { if (modal() || typing()) return; const fs = [...e.clipboardData.files].filter(f => /^(image|video)\//.test(f.type)); if (fs.length && e.clipboardData.getData('text/plain') === '') { e.preventDefault(); importPaths(tokens(fs), true) } else if (clip && e.clipboardData.getData('text/plain').replace(/\r\n/g, '\n') === lastCopy) { e.preventDefault(); pasteLayers() } })
+  addEventListener('drop', e => { e.preventDefault(); if (e.dataTransfer.files.length) importPaths(tokens(e.dataTransfer.files), true) })
+  addEventListener('visibilitychange', () => { if (document.hidden && doc) flush() })
+
+  /* 작업을 파일로 보관·불러오기 */
+  async function saveFile() {
+    endEdit(); await flush(); const txt = JSON.stringify(doc), images = {}; for (const k of urls.keys()) if (txt.includes(k)) images[k] = await dataURL(await get('images', k))
+    down(new Blob([JSON.stringify({ jiaCardnews: 1, doc, images })], { type: 'application/json' }), safe(doc.name) + '.jiacard'); toast('내려받기 폴더에 작업 파일을 넣었어요')
+  }
+  async function loadFile() {
+    const [f] = await choose('.jiacard,application/json', false); if (!f) return
+    try { const o = JSON.parse(await f.text()); if (!o.jiaCardnews || !Array.isArray(o.doc?.slides)) throw 0
+      let t = JSON.stringify(o.doc); for (const [k, u] of Object.entries(o.images || {})) { if (!/^[\w-]+\.(jpg|png)$/.test(k) || !/^data:image\/(jpeg|png);/.test(u)) continue; const n = uid() + k.slice(k.lastIndexOf('.')); await keep(n, await (await fetch(u)).blob()); t = t.split(k).join(n) }
+      const d = JSON.parse(t); d.id = 'c' + Date.now(); document.querySelector('#dlgList').close(); await openDoc(d); await flush(); toast('불러왔어요')
+    } catch { toast('지아카드뉴스 작업 파일이 아니에요', 5000) }
+  }
+
+  /* 처음 온 사람에게 보이는 연습용 작업과 빈 틀 */
+  function samples() {
+    let n = 0; const R = '느좋체 R', B = '느좋체 B', M = '신야르체 B', id = () => 's' + (n++)
+    const t = (y, html, o = {}) => ({ id: id(), t: 'text', st: 'text', html: html.replace(/\n/g, '<br>'), x: 80, y, font: R, size: 54, color: '#ffffff', lh: 1.34, ls: -.01, al: 'left', bg: '#ffffff', ba: 1, pv: .28, ph: .5, rad: 0, rot: 0, ...o })
+    const box = (y, h, o) => t(y, h, { st: 'box', color: '#151515', ...o }), pop = (y, h, o) => box(y, h, { font: B, size: 60, bg: '#ffa01c', ...o }), big = (y, h, o) => t(y, h, { font: B, size: 140, lh: 1.14, ...o }), say = (y, h, o) => t(y, h, { font: M, size: 62, lh: 1.44, ...o })
+    const s = (color, ...layers) => ({ id: id(), bg: { color }, layers }), or = x => `<span style="color:#ffa01c">${x}</span>`, now = Date.now()
+    return [
+      { id: 'c-guide', name: '사용법 (연습용)', updated: now, media: [], slides: [
+        s('#1d2127', say(420, '처음이라면 여기부터'), big(530, `카드뉴스\n${or('직접')} 만들어 봐요`), t(900, '왼쪽에서 다음 장을 눌러 보세요', { size: 46, color: '#b9bec6' })),
+        s('#1d2127', big(170, `글은\n${or('두 번')} 눌러요`), box(620, '지금 이 글을 두 번 눌러서\n내 말로 바꿔 보세요'), box(830, '글자 일부만 드래그하면\n그 부분만 색을 바꿀 수 있어요'), pop(1050, '다 쓰면 Esc를 눌러요')),
+        s('#1d2127', big(170, `사진은\n${or('왼쪽')}에서`), box(620, '1. 왼쪽 위 ‘사진·영상’을 눌러요'), box(760, '2. ‘사진·영상 넣기’로 사진을 골라요'), box(900, '3. 사진에 마우스를 올리고 ‘배경으로’'), pop(1060, '글이 안 보이면 ‘어둡게’를 올려요')),
+        s('#1d2127', big(170, `간격은\n${or('숫자')}로 맞춰요`), box(590, '저를 천천히 끌어 보세요'), box(735, '위아래 거리가 숫자로 떠요'), box(950, '똑같아지면 보라색이 되면서 착 붙어요'), t(1120, '여러 개는 Shift를 누른 채 골라서\n‘위아래 똑같이’를 눌러요', { size: 46, color: '#b9bec6' })),
+        s('#1d2127', big(170, `다 만들면\n${or('저장')}해요`), box(590, '전체 저장: 모든 장을 압축 파일 하나로'), box(730, '이 장만 저장: 보고 있는 장만 사진으로'), pop(900, '작업은 이 컴퓨터에만 남아요'), t(1050, '중요한 작업은 ‘내 작업’을 열고\n‘파일로 보관’을 눌러 두세요', { size: 46, color: '#b9bec6' }))] },
+      { id: 'c-frame', name: '빈 틀 — 내 이야기 6장', updated: now - 1000, media: [], slides: [
+        s('#23262b', say(640, '누구에게 하는 말인지 한 줄'), big(757, `${or('제목')}을\n써 주세요`, { size: 168 })),
+        s('#2b2622', box(300, '손님이나 내가\n요즘 자주 하는 고민'), box(560, '그때 드는 마음', { x: 340 }), pop(720, '한마디로 하면', { x: 220 })),
+        s('#23262b', t(240, '나도 그랬던 때가 있었다면\n그날 있었던 일을 써 주세요'), big(560, `가장 힘들었던\n${or('한 장면')}`)),
+        s('#2b2622', say(260, '그러다 알게 된 것'), big(400, `내가 찾은\n${or('답')} 한 줄`), box(820, '왜 그렇게 생각하게 됐는지\n두 줄로 써 주세요')),
+        s('#23262b', big(200, `오늘\n해 볼 일 ${or('하나')}`), box(620, '바로 할 수 있는 것 하나만'), box(790, '어떻게 하는지 짧게')),
+        s('#2b2622', say(330, '읽어 준 분에게 하는 말'), big(470, '마지막\n한 줄'), pop(900, '어디로 오면 되는지'))] }
+    ]
+  }
+
+  /* 화면에 더하는 것: 사용법·파일 보관, 휴대폰·다른 브라우저 안내 */
+  addEventListener('DOMContentLoaded', () => {
+    const $$ = s => document.querySelector(s), b = (t, f) => { const e = document.createElement('button'); e.textContent = t; e.onclick = f; return e }, mac = /Mac/.test(navigator.platform), k = mac ? '⌘' : 'Ctrl+'
+    $$('#bUndo').title = k + 'Z'; $$('#bRedo').title = mac ? '⇧⌘Z' : 'Ctrl+Y'
+    const help = document.createElement('dialog'); help.id = 'dlgHelp'
+    const keysL = [['글 고치기', '두 번 누르기'], ['되돌리기', k + 'Z'], ['복사·붙여넣기', `${k}C · ${k}V`], ['하나 더', k + 'D'], ['조금씩 옮기기', '화살표 (Shift와 같이 누르면 크게)'], ['여러 개 고르기', 'Shift 누른 채 누르기'], ['안 붙고 자유롭게 끌기', (mac ? '⌘' : 'Ctrl') + ' 누른 채 끌기']]
+    help.innerHTML = `<div class="dhead"><h2>사용법</h2><button data-x>닫기</button></div><div class="help"><p>사진 위에 글만 얹으면 인스타에 올릴 크기(1080×1350)로 저장돼요.</p><ol><li><b>사진 넣기</b> 왼쪽 ‘사진·영상’에서 넣고 ‘배경으로’를 눌러요. 카드에 끌어다 놓아도 돼요.</li><li><b>글 넣기</b> 오른쪽에서 글상자 모양을 고르고 써요.</li><li><b>맞추기</b> 끌면 간격이 숫자로 떠요. 오른쪽 ‘간격’ 칸에 숫자를 넣어도 돼요.</li><li><b>저장</b> 오른쪽 위 ‘전체 저장’. 압축 파일로 내려받아져요.</li></ol><table>${keysL.map(([a, c]) => `<tr><td>${a}</td><td>${c}</td></tr>`).join('')}</table><p class="warnbox"><b>작업과 사진은 이 컴퓨터의 이 브라우저에만 있어요.</b> 인터넷으로 보내지 않아요. 대신 방문 기록(쿠키·사이트 데이터)을 지우면 같이 사라지니, 중요한 작업은 ‘내 작업 → 파일로 보관’을 해 두세요.</p><p class="hint">글씨체: 느좋체 · 신야르체 (디셋, <a href="fonts/OFL.txt" target="_blank">SIL Open Font License</a>)</p></div>`
+    document.body.append(help); help.querySelector('[data-x]').onclick = () => help.close()
+    $$('#bNew').after(b('사용법', () => help.showModal()))
+    $$('#dlgList .dhead h2').after(b('파일 불러오기', loadFile), b('지금 작업 파일로 보관', saveFile))
+    const note = t => { const d = document.createElement('div'); d.className = 'cover'; const p = document.createElement('p'); p.textContent = t; d.append(p, b('그래도 볼게요', () => d.remove())); document.body.append(d) }
+    if (Math.min(screen.width, innerWidth) < 820) note('컴퓨터에서 열어 주세요. 화면이 작아서 휴대폰에서는 만들기 어려워요.')
+    else if (!/Chrome\/|Edg\//.test(navigator.userAgent)) note('크롬이나 엣지에서 열어 주세요. 이 브라우저에서는 저장한 그림이 화면과 다를 수 있어요.')
+  })
+})()

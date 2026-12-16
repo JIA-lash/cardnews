@@ -1,0 +1,15 @@
+.card{position:relative;width:1080px;height:1350px;overflow:hidden;background:#111;font-kerning:normal;-webkit-font-smoothing:antialiased;-webkit-text-size-adjust:none}
+.card *{box-sizing:border-box}
+.card .bgw{position:absolute;left:0;right:0;overflow:hidden}
+.card .bgw img{position:absolute;max-width:none;display:block}
+.card .shade{position:absolute;inset:0;pointer-events:none}
+.card .ly{position:absolute;margin:0;transform-origin:50% 50%}
+.card .tx{width:max-content;white-space:pre;word-break:keep-all;overflow-wrap:break-word}
+.card .tx.fix{white-space:pre-wrap}
+.card .tx .in{display:block;outline:0}
+.card .tx.line .in{display:inline;-webkit-box-decoration-break:clone;box-decoration-break:clone}
+.card .tx.glass{-webkit-backdrop-filter:blur(22px) saturate(1.3);backdrop-filter:blur(22px) saturate(1.3)}
+.card .im{overflow:hidden}
+.card .im img{display:block;width:100%;height:100%;object-fit:cover;pointer-events:none}
+.card .sig{display:flex;align-items:center;background:#151515;pointer-events:auto}
+.card .sig b{border-radius:50%;display:block}
