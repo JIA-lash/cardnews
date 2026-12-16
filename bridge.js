@@ -7,6 +7,22 @@
   const fontURL = n => new URL(`fonts/${n}.woff2`, document.baseURI).href
   const fail = m => { throw new Error(m) }
 
+  /* 자물쇠: ① jialash.com의 구독자 전용 페이지 안 ② 실습반 링크(?c=열쇠) 로만 열린다. 열쇠는 여기 없고 지문(SHA-256)만 있다 */
+  const HOME = ['https://jialash.com', 'https://www.jialash.com'], CLASS = '90fb2970b448b9f9424a144869624a88e3136d7a2686f76102d2b3b421ff208a'
+  const sha = async t => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t)))].map(b => b.toString(16).padStart(2, '0')).join('')
+  async function mayOpen() {
+    if (window.top !== window) { const a = location.ancestorOrigins, from = a ? a[a.length - 1] : document.referrer && new URL(document.referrer).origin; return HOME.includes(from) }
+    if (location.hostname === '127.0.0.1') return true // 만드는 사람이 시험할 때
+    const q = new URLSearchParams(location.search).get('c'), k = q || localStorage.jiaKey; if (!k || await sha(k) !== CLASS) return false
+    localStorage.jiaKey = k; if (q) history.replaceState(null, '', location.pathname); return true // 한 번 열면 다음부터는 열쇠 없이, 주소창 주소를 복사해 보내도 남은 못 연다
+  }
+  let opened = false
+  const gate = mayOpen().then(ok => { if (ok) { opened = true; document.documentElement.classList.add('open'); return } const show = () => locked(); document.body ? show() : addEventListener('DOMContentLoaded', show); return new Promise(() => {}) })
+  function locked() {
+    const d = document.createElement('div'); d.className = 'cover lock'; d.innerHTML = '<p><b>지아레터 구독자만 쓸 수 있어요</b><br>구독 중이라면 홈페이지에 로그인하고 열어 주세요.<br>실습반 원장님은 받으신 링크로 다시 열어 주세요.</p><div><a href="https://jialash.com/cardnews" target="_top">구독자 페이지로 가기</a><a href="https://jialash.com/shop_view/?idx=9" target="_top">지아레터 알아보기</a></div>'
+    document.body.append(d)
+  }
+
   /* 보관함 */
   const db = new Promise((ok, no) => { const r = indexedDB.open('jia-cardnews', 1); r.onupgradeneeded = () => { for (const s of ['docs', 'images', 'videos']) r.result.createObjectStore(s) }; r.onsuccess = () => ok(r.result); r.onerror = () => no(new Error('이 브라우저에는 저장할 수 없어요. 시크릿 창이면 일반 창에서 열어 주세요')) })
   const tx = async (s, mode, f) => { const d = await db; return new Promise((ok, no) => { const t = d.transaction(s, mode), q = f(t.objectStore(s)); t.oncomplete = () => ok(q?.result); t.onerror = t.onabort = () => no(new Error(t.error?.name === 'QuotaExceededError' ? '컴퓨터에 남은 자리가 모자라요' : '저장하지 못했어요')) }) }
@@ -14,6 +30,7 @@
   const urls = new Map(), files = new Map(), uid = () => crypto.randomUUID()
   const keep = async (name, blob) => { await put('images', name, blob); urls.set(name, URL.createObjectURL(blob)) }
   const ready = (async () => {
+    await gate
     const [ks, bs, docs, vs] = [await keys('images'), await all('images'), await all('docs'), await keys('videos')], txt = docs.join('')
     for (let i = 0; i < ks.length; i++) txt.includes(ks[i]) ? urls.set(ks[i], URL.createObjectURL(bs[i])) : await del('images', ks[i]) // 아무 작업에도 안 쓰는 사진은 비운다
     for (const v of vs) if (!txt.includes(v)) await del('videos', v)
@@ -107,7 +124,9 @@
       return true
     }
   }
-  window.JIA_WEB = { img: s => urls.get(s) || '', render, zip, tokens, get }
+  // 홈페이지 안에 끼워 넣으면 브라우저 기본 확인창이 막힐 수 있어 직접 만든다
+  const ask = m => new Promise(ok => { const d = document.createElement('dialog'); d.className = 'ask'; const p = document.createElement('p'), y = document.createElement('button'), n = document.createElement('button'); p.textContent = m; y.textContent = '지우기'; y.className = 'warn'; n.textContent = '그대로 두기'; y.onclick = () => d.close('y'); n.onclick = () => d.close(''); d.onclose = () => { ok(d.returnValue === 'y'); d.remove() }; d.append(p, n, y); document.body.append(d); d.showModal() })
+  window.JIA_WEB = { ask, img: s => urls.get(s) || '', render, zip, tokens, get }
   const post = async m => { await ready; return (CMD[m.cmd] || (() => fail('모르는 명령: ' + m.cmd)))(m) }
   Object.defineProperty(window, 'webkit', { value: { messageHandlers: { app: { postMessage: post } } }, configurable: true })
 
@@ -115,13 +134,13 @@
   let lastCopy = null
   const modal = () => document.querySelector('dialog[open]')
   addEventListener('keydown', e => {
-    if (!(e.ctrlKey || e.metaKey) || e.altKey || modal()) return
+    if (!opened || !(e.ctrlKey || e.metaKey) || e.altKey || modal()) return
     const f = { KeyZ: () => e.shiftKey ? redo() : undo(), KeyY: redo, KeyD: dupLayers, KeyS: () => e.shiftKey ? exportOne() : exportAll(), KeyO: openList }[e.code]
     if (f && !(/^(KeyZ|KeyY)$/.test(e.code) && !editing && /^(INPUT|TEXTAREA)$/.test(document.activeElement?.tagName) && document.activeElement.type !== 'range')) { e.preventDefault(); f() }
   })
-  addEventListener('copy', e => { if (modal() || !copyLayers()) return; e.preventDefault(); e.clipboardData.setData('text/plain', lastCopy = clip.filter(l => l.t === 'text').map(plain).join('\n') || ' ') })
-  addEventListener('paste', e => { if (modal() || typing()) return; const fs = [...e.clipboardData.files].filter(f => /^(image|video)\//.test(f.type)); if (fs.length && e.clipboardData.getData('text/plain') === '') { e.preventDefault(); importPaths(tokens(fs), true) } else if (clip && e.clipboardData.getData('text/plain').replace(/\r\n/g, '\n') === lastCopy) { e.preventDefault(); pasteLayers() } })
-  addEventListener('drop', e => { e.preventDefault(); if (e.dataTransfer.files.length) importPaths(tokens(e.dataTransfer.files), true) })
+  addEventListener('copy', e => { if (!opened || modal() || !copyLayers()) return; e.preventDefault(); e.clipboardData.setData('text/plain', lastCopy = clip.filter(l => l.t === 'text').map(plain).join('\n') || ' ') })
+  addEventListener('paste', e => { if (!opened || modal() || typing()) return; const fs = [...e.clipboardData.files].filter(f => /^(image|video)\//.test(f.type)); if (fs.length && e.clipboardData.getData('text/plain') === '') { e.preventDefault(); importPaths(tokens(fs), true) } else if (clip && e.clipboardData.getData('text/plain').replace(/\r\n/g, '\n') === lastCopy) { e.preventDefault(); pasteLayers() } })
+  addEventListener('drop', e => { e.preventDefault(); if (opened && e.dataTransfer.files.length) importPaths(tokens(e.dataTransfer.files), true) })
   addEventListener('visibilitychange', () => { if (document.hidden && doc) flush() })
 
   /* 작업을 파일로 보관·불러오기 */

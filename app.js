@@ -4,6 +4,7 @@ const call = (cmd, o = {}) => webkit.messageHandlers.app.postMessage({ cmd, ...o
 const uid = () => Math.random().toString(36).slice(2, 10), copy = o => JSON.parse(JSON.stringify(o)), clamp = (v, a, b) => Math.min(b, Math.max(a, v))
 // 웹 버전(web-only/bridge.js)이면 사진·글씨체 주소와 단축키 표시가 다르다
 const WEB = window.JIA_WEB, pic = s => WEB ? WEB.img(s) : '/img/' + s, MOD = !WEB || /Mac/.test(navigator.platform) ? '⌘' : 'Ctrl+'
+const ask = m => WEB ? WEB.ask(m) : Promise.resolve(confirm(m))
 const FR = '느좋체 R', FB = '느좋체 B'
 let FM = '신야르체 B', FMR = '신야르체 R'
 const COLORS = ['#ffffff', '#151515', '#ffa01c', '#ff4b3a', '#34d17c', '#fcf49f', '#8c8c8c'], SIG = { r: '#ff4332', y: '#ffa01c', g: '#34d17c' }
@@ -109,7 +110,7 @@ async function openList() {
     const e = el('div', 'work' + (d.id === doc.id ? ' on' : '')), th = el('div', 'th'), b = el('div'); th.append(drawCard(d.slides[0])); const p = el('p'); p.textContent = d.name
     th.onclick = () => { $('#dlgList').close(); openDoc(d) }
     b.append(btn('열기', th.onclick), btn('복사본', async () => { const n = { ...copy(d), id: 'c' + Date.now(), name: d.name + ' 복사본' }; $('#dlgList').close(); await openDoc(n); flush() }))
-    if (d.id !== doc.id) b.append(btn('지우기', async () => { if (confirm(WEB ? `'${d.name}' 작업을 지울까요? 되돌릴 수 없어요.` : `'${d.name}'을 휴지통으로 보낼까요?`)) { await call('trash', { id: d.id }); openList() } }, 'warn'))
+    if (d.id !== doc.id) b.append(btn('지우기', async () => { if (await ask(WEB ? `'${d.name}' 작업을 지울까요? 되돌릴 수 없어요.` : `'${d.name}'을 휴지통으로 보낼까요?`)) { await call('trash', { id: d.id }); openList() } }, 'warn'))
     e.append(th, p, b); box.append(e)
   }
   if (!$('#dlgList').open) $('#dlgList').showModal()

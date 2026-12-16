@@ -4,3 +4,7 @@ body{font-family:-apple-system,"Apple SD Gothic Neo","Malgun Gothic",sans-serif}
 .help table{border-collapse:collapse;width:100%;margin:12px 0}.help td{border-top:1px solid var(--line);padding:6px 4px}.help td:first-child{color:var(--sub);width:170px}
 .warnbox{background:#fff4e0;border-radius:9px;padding:11px 14px}
 .cover{position:fixed;inset:0;z-index:50;background:#24262af2;color:#fff;display:flex;flex-direction:column;gap:18px;align-items:center;justify-content:center;font-size:18px;text-align:center;padding:30px}.cover p{margin:0;max-width:420px}.cover button{color:var(--ink)}
+html:not(.open) body>*:not(.cover){visibility:hidden}
+.lock{background:#24262a}.lock b{font-size:22px}.lock p{line-height:1.7}.lock div{display:flex;gap:10px;flex-wrap:wrap;justify-content:center}
+.lock a{background:#fff;color:var(--ink);border-radius:8px;padding:10px 16px;text-decoration:none;font-size:15px}.lock a:first-child{background:#ffa01c}
+.ask{padding:22px 24px;max-width:360px}.ask p{margin:0 0 16px}.ask button{margin-right:8px}
