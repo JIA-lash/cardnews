@@ -24,7 +24,7 @@
   }
 
   /* 보관함 */
-  const db = new Promise((ok, no) => { const r = indexedDB.open('jia-cardnews', 1); r.onupgradeneeded = () => { for (const s of ['docs', 'images', 'videos']) r.result.createObjectStore(s) }; r.onsuccess = () => ok(r.result); r.onerror = () => no(new Error('이 브라우저에는 저장할 수 없어요. 시크릿 창이면 일반 창에서 열어 주세요')) })
+  const db = new Promise((ok, no) => { const r = indexedDB.open('jia-cardnews', 2); r.onupgradeneeded = () => { for (const s of ['docs', 'images', 'videos', 'fonts']) if (!r.result.objectStoreNames.contains(s)) r.result.createObjectStore(s) }; r.onblocked = () => alert('다른 탭에 열어 둔 카드뉴스를 닫고 새로고침해 주세요'); r.onsuccess = () => { r.result.onversionchange = () => r.result.close(); ok(r.result) }; r.onerror = () => no(new Error('이 브라우저에는 저장할 수 없어요. 시크릿 창이면 일반 창에서 열어 주세요')) })
   const tx = async (s, mode, f) => { const d = await db; return new Promise((ok, no) => { const t = d.transaction(s, mode), q = f(t.objectStore(s)); t.oncomplete = () => ok(q?.result); t.onerror = t.onabort = () => no(new Error(t.error?.name === 'QuotaExceededError' ? '컴퓨터에 남은 자리가 모자라요' : '저장하지 못했어요')) }) }
   const put = (s, k, v) => tx(s, 'readwrite', o => o.put(v, k)), get = (s, k) => tx(s, 'readonly', o => o.get(k)), del = (s, k) => tx(s, 'readwrite', o => o.delete(k)), all = s => tx(s, 'readonly', o => o.getAll()), keys = s => tx(s, 'readonly', o => o.getAllKeys())
   const urls = new Map(), files = new Map(), uid = () => crypto.randomUUID()
@@ -72,6 +72,67 @@
   const tokens = fs => [...fs].map(f => { const id = uid(); files.set(id, f); return id })
   const choose = (accept, multiple) => new Promise(ok => { const i = document.createElement('input'); i.type = 'file'; i.accept = accept; i.multiple = multiple; i.onchange = () => ok([...i.files]); i.oncancel = () => ok([]); i.click() })
 
+  /* 글씨체 추가: 각자 받은 글씨체 파일을 이 브라우저에만 보관한다 */
+  const mine = new Map() // 이름 → { file, blob }
+  const isFont = f => /\.(ttf|otf|woff2?|ttc|zip)$/i.test(f.name)
+  function nameIn(buf) { // ttf·otf 안에 적힌 글씨체 이름 (한글 이름 먼저)
+    try {
+      const v = new DataView(buf); if (![0x00010000, 0x4F54544F, 0x74727565].includes(v.getUint32(0))) return ''
+      for (let i = 0; i < v.getUint16(4); i++) {
+        const e = 12 + i * 16; if (v.getUint32(e) !== 0x6E616D65) continue
+        const o = v.getUint32(e + 8), base = o + v.getUint16(o + 4), got = {}
+        for (let k = 0; k < v.getUint16(o + 2); k++) { const q = o + 6 + k * 12, lang = v.getUint16(q + 4); if (v.getUint16(q) === 3 && v.getUint16(q + 6) === 4) got[lang] = new TextDecoder('utf-16be').decode(new Uint8Array(buf, base + v.getUint16(q + 10), v.getUint16(q + 8))) }
+        return got[0x412] || got[0x409] || Object.values(got)[0] || ''
+      }
+    } catch {} return ''
+  }
+  function mend(buf) { // 크롬이 거부하는 글씨체(예: 조선일보명조)에서 안 쓰는 세로쓰기 정보만 빼고 목차를 다시 쓴다
+    const v = new DataView(buf), tb = []; if (![0x00010000, 0x4F54544F, 0x74727565].includes(v.getUint32(0))) return null
+    for (let i = 0; i < v.getUint16(4); i++) { const e = 12 + i * 16, t = v.getUint32(e); if (![0x76686561, 0x766D7478, 0x564F5247].includes(t)) tb.push([t, v.getUint32(e + 4), v.getUint32(e + 8), v.getUint32(e + 12)]) }
+    tb.sort((a, b) => a[0] - b[0]); const n = tb.length, lg = Math.floor(Math.log2(n)), sr = 16 << lg; let at = 12 + n * 16
+    const out = new Uint8Array(tb.reduce((a, t) => a + (t[3] + 3 & ~3), at)), w = new DataView(out.buffer)
+    w.setUint32(0, v.getUint32(0)); w.setUint16(4, n); w.setUint16(6, sr); w.setUint16(8, lg); w.setUint16(10, n * 16 - sr)
+    tb.forEach(([t, c, o, l], i) => { const e = 12 + i * 16; w.setUint32(e, t); w.setUint32(e + 4, c); w.setUint32(e + 8, at); w.setUint32(e + 12, l); out.set(new Uint8Array(buf, o, l), at); at += l + 3 & ~3 })
+    return out.buffer
+  }
+  const opens = b => new FontFace('jia-test', b.slice(0)).load().then(() => true, () => false)
+  const tidy = t => t.replace(/["'`\\;,<>&{}\x00-\x1f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60)
+  const asFont = (n, blob) => ({ f: n, n, ko: true, files: [{ i: URL.createObjectURL(blob), w: 400 }] })
+  async function addFonts(list) {
+    const done = [], bad = []
+    for (const f of list) try {
+      if (/\.zip$/i.test(f.name)) fail('압축 파일이에요. 압축을 풀고 안에 있는 ttf나 otf 파일을 골라 주세요')
+      if (/\.ttc$/i.test(f.name)) fail('ttc는 여러 글씨체 묶음이라 못 넣어요. ttf나 otf 파일로 넣어 주세요')
+      if (f.size > 40e6) fail('파일이 너무 커요(40MB까지)')
+      let buf = await f.arrayBuffer(); const base = tidy(f.name.replace(/\.[^.]+$/, '')) || '내 글씨체'
+      const named = nameIn(buf); if (!await opens(buf)) { let m = null; try { m = mend(buf) } catch {} if (!m || !await opens(m)) fail('이 글씨체는 브라우저가 열지 못해요. otf나 woff2 파일이 있으면 그걸로 넣어 보세요'); buf = m }
+      let n = tidy(named) || base; if (mine.has(n) && mine.get(n).file !== f.name) n = base // 굵기가 달라도 이름이 같은 글씨체가 있다
+      if (FONTS.some(([x]) => x === n)) fail('이미 들어 있는 글씨체예요')
+      const blob = new Blob([buf]); await put('fonts', n, { file: f.name, blob }); dropFace(n); mine.set(n, { file: f.name, blob }); fonts.push(regFont(asFont(n, blob))); done.push(n)
+    } catch (e) { bad.push(`${f.name}: ${e.message || e}`) }
+    sortFonts(fonts); if (bad.length) toast(bad.join('\n'), 7000)
+    return done
+  }
+  function dropFace(n) { const i = fonts.findIndex(f => f.f === n); if (i < 0) return; fonts[i].faces.forEach(x => document.fonts.delete(x)); fonts.splice(i, 1); memo.delete('f' + n) }
+  const pickFonts = async () => addFonts(await choose('.ttf,.otf,.woff,.woff2,.ttc,.zip', true))
+  // 글씨 칸에 붙는 버튼. 하나만 넣으면 고른 글에 바로 입힌다
+  function fontTools(use) {
+    const d = document.createElement('div'), g = document.createElement('div'), h = document.createElement('p'), b = (t, f) => { const e = document.createElement('button'); e.textContent = t; e.onmousedown = v => v.preventDefault(); e.onclick = f; g.append(e) }
+    g.className = 'btns'; h.className = 'hint'; h.textContent = '눈누 같은 곳에서 받은 ttf·otf 파일을 넣어요. 이 컴퓨터에만 저장돼요.'
+    b('글씨체 추가', async () => { const n = await pickFonts(); if (!n.length) return; if (n.length === 1) await use(n[0]); panel(); toast(n.length === 1 ? `‘${n[0]}’ 글씨체를 넣고 바로 입혔어요` : `글씨체 ${n.length}개를 넣었어요. ‘다른 글씨체’에서 골라 주세요`, 4000) })
+    if (mine.size) b('넣은 글씨체 지우기', openFonts)
+    d.className = 'fonttools'; d.append(g, h); return d
+  }
+  function openFonts() {
+    const d = document.createElement('dialog'); d.id = 'dlgFonts'; d.innerHTML = '<div class="dhead"><h2>넣은 글씨체</h2><button>닫기</button></div><div class="flist"></div>'; d.querySelector('button').onclick = () => d.close(); d.onclose = () => { d.remove(); panel() }
+    const draw = () => { const box = d.querySelector('.flist'); box.replaceChildren(); for (const n of mine.keys()) { const r = document.createElement('div'), t = document.createElement('span'), x = document.createElement('button'); t.textContent = n; t.style.fontFamily = `"${n}"`; x.textContent = '지우기'; x.className = 'warn'
+      x.onclick = async () => { if (!await ask(`'${n}' 글씨체를 지울까요? 이 글씨체로 쓴 글은 느좋체로 보여요.`)) return; await del('fonts', n); dropFace(n); mine.delete(n); all_(); mine.size ? draw() : d.close() }
+      r.append(t, x); box.append(r) } }
+    draw(); document.body.append(d); d.showModal()
+  }
+  const all_ = () => window.dispatchEvent(new Event('jia-redraw'))
+  function missing(dc) { const used = new Set(); for (const s of dc.slides) for (const l of s.layers || []) if (l.t === 'text' && l.font) used.add(l.font); return [...used].filter(n => !fonts.some(f => f.f === n)) }
+
   /* 그림으로 저장: 화면과 같은 카드를 SVG에 담아 캔버스에 옮긴다 */
   const dataURL = b => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = no; r.readAsDataURL(b) })
   const memo = new Map(), once = (k, f) => { if (!memo.has(k)) memo.set(k, f()); return memo.get(k) }
@@ -81,6 +142,7 @@
     const c = drawCard(JSON.parse(json)), pics = new Map()
     for (const im of c.querySelectorAll('img')) { const name = [...urls].find(([, u]) => u === im.src)?.[0] || fail('사진을 찾지 못했어요'); if (!pics.has(name)) pics.set(name, await dataURL(await get('images', name))); im.src = pics.get(name) }
     let css = await cssText(); for (const [f, n] of FONTS) if (json.includes(f) || f === '느좋체 R') css += `@font-face{font-family:"${f}";src:url(${await fontData(n)}) format("woff2");font-weight:400}`
+    for (const [f, { blob }] of mine) if (json.includes(f)) css += `@font-face{font-family:"${f}";src:url(${await once('f' + f, () => dataURL(blob))});font-weight:400}`
     const box = document.createElement('div'); box.setAttribute('xmlns', 'http://www.w3.org/1999/xhtml'); const st = document.createElement('style'); st.textContent = css; box.append(st, c)
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${PW}" height="${PH}"><foreignObject width="100%" height="100%">${new XMLSerializer().serializeToString(box)}</foreignObject></svg>`
     const im = new Image(); im.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg)
@@ -116,7 +178,7 @@
     trash: o => del('docs', o.id),
     pref: () => localStorage.jiaPref || '{}', setPref: o => { localStorage.jiaPref = o.json },
     layerCopied: o => { lastCopy = o.text }, copyText: o => navigator.clipboard.writeText(o.text),
-    fonts: () => FONTS.map(([f, n]) => ({ f, n: f, ko: true, files: [{ i: fontURL(n), w: 400 }] })),
+    fonts: async () => { const ks = await keys('fonts'), vs = await all('fonts'); ks.forEach((k, i) => mine.set(k, vs[i])); return [...FONTS.map(([f, n]) => ({ f, n: f, ko: true, files: [{ i: fontURL(n), w: 400 }] })), ...[...mine].map(([n, v]) => asFont(n, v.blob))] },
     pick: async () => tokens(await choose('image/*,video/*,.heic,.heif,.mov', true)),
     export: async o => {
       const out = []; for (let i = 0; i < o.slides.length; i++) { out.push([safe(o.names[i]) + '.png', await render(o.slides[i])]); exported(i + 1, o.slides.length) }
@@ -126,7 +188,7 @@
   }
   // 홈페이지 안에 끼워 넣으면 브라우저 기본 확인창이 막힐 수 있어 직접 만든다
   const ask = m => new Promise(ok => { const d = document.createElement('dialog'); d.className = 'ask'; const p = document.createElement('p'), y = document.createElement('button'), n = document.createElement('button'); p.textContent = m; y.textContent = '지우기'; y.className = 'warn'; n.textContent = '그대로 두기'; y.onclick = () => d.close('y'); n.onclick = () => d.close(''); d.onclose = () => { ok(d.returnValue === 'y'); d.remove() }; d.append(p, n, y); document.body.append(d); d.showModal() })
-  window.JIA_WEB = { ask, img: s => urls.get(s) || '', render, zip, tokens, get }
+  window.JIA_WEB = { ask, fontTools, addFonts, img: s => urls.get(s) || '', render, zip, tokens, get }
   const post = async m => { await ready; return (CMD[m.cmd] || (() => fail('모르는 명령: ' + m.cmd)))(m) }
   Object.defineProperty(window, 'webkit', { value: { messageHandlers: { app: { postMessage: post } } }, configurable: true })
 
@@ -140,7 +202,7 @@
   })
   addEventListener('copy', e => { if (!opened || modal() || !copyLayers()) return; e.preventDefault(); e.clipboardData.setData('text/plain', lastCopy = clip.filter(l => l.t === 'text').map(plain).join('\n') || ' ') })
   addEventListener('paste', e => { if (!opened || modal() || typing()) return; const fs = [...e.clipboardData.files].filter(f => /^(image|video)\//.test(f.type)); if (fs.length && e.clipboardData.getData('text/plain') === '') { e.preventDefault(); importPaths(tokens(fs), true) } else if (clip && e.clipboardData.getData('text/plain').replace(/\r\n/g, '\n') === lastCopy) { e.preventDefault(); pasteLayers() } })
-  addEventListener('drop', e => { e.preventDefault(); if (opened && e.dataTransfer.files.length) importPaths(tokens(e.dataTransfer.files), true) })
+  addEventListener('drop', e => { e.preventDefault(); if (!opened) return; const fs = [...e.dataTransfer.files], ft = fs.filter(isFont), rest = fs.filter(f => !isFont(f)); if (rest.length) importPaths(tokens(rest), true); if (ft.length) { document.querySelector('#drop').classList.remove('on'); addFonts(ft).then(n => { if (n.length) { panel(); toast(`글씨체 ${n.length}개를 넣었어요. ‘다른 글씨체’에서 골라 주세요`, 4000) } }) } })
   addEventListener('visibilitychange', () => { if (document.hidden && doc) flush() })
 
   /* 작업을 파일로 보관·불러오기 */
@@ -152,7 +214,7 @@
     const [f] = await choose('.jiacard,application/json', false); if (!f) return
     try { const o = JSON.parse(await f.text()); if (!o.jiaCardnews || !Array.isArray(o.doc?.slides)) throw 0
       let t = JSON.stringify(o.doc); for (const [k, u] of Object.entries(o.images || {})) { if (!/^[\w-]+\.(jpg|png)$/.test(k) || !/^data:image\/(jpeg|png);/.test(u)) continue; const n = uid() + k.slice(k.lastIndexOf('.')); await keep(n, await (await fetch(u)).blob()); t = t.split(k).join(n) }
-      const d = JSON.parse(t); d.id = 'c' + Date.now(); document.querySelector('#dlgList').close(); await openDoc(d); await flush(); toast('불러왔어요')
+      const d = JSON.parse(t); d.id = 'c' + Date.now(); document.querySelector('#dlgList').close(); await openDoc(d); await flush(); const no = missing(d); no.length ? toast(`불러왔어요. 이 컴퓨터에 없는 글씨체: ${no.join(', ')} — ‘글씨체 추가’로 넣어 주세요`, 8000) : toast('불러왔어요')
     } catch { toast('지아카드뉴스 작업 파일이 아니에요', 5000) }
   }
 
@@ -185,7 +247,7 @@
     $$('#bUndo').title = k + 'Z'; $$('#bRedo').title = mac ? '⇧⌘Z' : 'Ctrl+Y'
     const help = document.createElement('dialog'); help.id = 'dlgHelp'
     const keysL = [['글 고치기', '두 번 누르기'], ['되돌리기', k + 'Z'], ['복사·붙여넣기', `${k}C · ${k}V`], ['하나 더', k + 'D'], ['조금씩 옮기기', '화살표 (Shift와 같이 누르면 크게)'], ['여러 개 고르기', 'Shift 누른 채 누르기'], ['안 붙고 자유롭게 끌기', (mac ? '⌘' : 'Ctrl') + ' 누른 채 끌기']]
-    help.innerHTML = `<div class="dhead"><h2>사용법</h2><button data-x>닫기</button></div><div class="help"><p>사진 위에 글만 얹으면 인스타에 올릴 크기(1080×1350)로 저장돼요.</p><ol><li><b>사진 넣기</b> 왼쪽 ‘사진·영상’에서 넣고 ‘배경으로’를 눌러요. 카드에 끌어다 놓아도 돼요.</li><li><b>글 넣기</b> 오른쪽에서 글상자 모양을 고르고 써요.</li><li><b>맞추기</b> 끌면 간격이 숫자로 떠요. 오른쪽 ‘간격’ 칸에 숫자를 넣어도 돼요.</li><li><b>저장</b> 오른쪽 위 ‘전체 저장’. 압축 파일로 내려받아져요.</li></ol><table>${keysL.map(([a, c]) => `<tr><td>${a}</td><td>${c}</td></tr>`).join('')}</table><p class="warnbox"><b>작업과 사진은 이 컴퓨터의 이 브라우저에만 있어요.</b> 인터넷으로 보내지 않아요. 대신 방문 기록(쿠키·사이트 데이터)을 지우면 같이 사라지니, 중요한 작업은 ‘내 작업 → 파일로 보관’을 해 두세요.</p><p class="hint">글씨체: 느좋체 · 신야르체 (디셋, <a href="fonts/OFL.txt" target="_blank">SIL Open Font License</a>)</p></div>`
+    help.innerHTML = `<div class="dhead"><h2>사용법</h2><button data-x>닫기</button></div><div class="help"><p>사진 위에 글만 얹으면 인스타에 올릴 크기(1080×1350)로 저장돼요.</p><ol><li><b>사진 넣기</b> 왼쪽 ‘사진·영상’에서 넣고 ‘배경으로’를 눌러요. 카드에 끌어다 놓아도 돼요.</li><li><b>글 넣기</b> 오른쪽에서 글상자 모양을 고르고 써요.</li><li><b>글씨체</b> 글을 고르고 ‘글씨체 추가’를 눌러 받은 ttf·otf 파일을 넣으면 내 글씨체를 쓸 수 있어요. 상업적으로 써도 되는 글씨체인지는 받은 곳에서 확인해 주세요.</li><li><b>맞추기</b> 끌면 간격이 숫자로 떠요. 오른쪽 ‘간격’ 칸에 숫자를 넣어도 돼요.</li><li><b>저장</b> 오른쪽 위 ‘전체 저장’. 압축 파일로 내려받아져요.</li></ol><table>${keysL.map(([a, c]) => `<tr><td>${a}</td><td>${c}</td></tr>`).join('')}</table><p class="warnbox"><b>작업과 사진, 넣은 글씨체는 이 컴퓨터의 이 브라우저에만 있어요.</b> 인터넷으로 보내지 않아요. 대신 방문 기록(쿠키·사이트 데이터)을 지우면 같이 사라지니, 중요한 작업은 ‘내 작업 → 파일로 보관’을 해 두세요. 넣은 글씨체는 그 파일에 안 들어가니 다른 컴퓨터에서는 한 번 더 넣어 주세요.</p><p class="hint">기본 글씨체: 느좋체 · 신야르체 (디셋, <a href="fonts/OFL.txt" target="_blank">SIL Open Font License</a>)</p></div>`
     document.body.append(help); help.querySelector('[data-x]').onclick = () => help.close()
     $$('#bNew').after(b('사용법', () => help.showModal()))
     $$('#dlgList .dhead h2').after(b('파일 불러오기', loadFile), b('지금 작업 파일로 보관', saveFile))

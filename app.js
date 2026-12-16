@@ -72,10 +72,11 @@ function clean(html) {
 }
 const plain = l => { const t = document.createElement('div'); t.innerHTML = clean(l.html).replace(/<br>/g, '\n'); return t.textContent }
 
+const regFont = f => { for (const x of f.files) { const ff = new FontFace(f.f, `url(${WEB ? x.i : '/font/' + x.i})`, { weight: String(x.w) }); document.fonts.add(ff); f.faces = (f.faces || []).concat(ff) } return f }
+const sortFonts = a => a.sort((a, b) => (!!b.files.length - !!a.files.length) || a.n.localeCompare(b.n, 'ko'))
 async function loadFonts() {
-  const all = await call('fonts'), jobs = []
-  for (const f of all) for (const x of f.files) { const ff = new FontFace(f.f, `url(${WEB ? x.i : '/font/' + x.i})`, { weight: String(x.w) }); document.fonts.add(ff); f.faces = (f.faces || []).concat(ff) }
-  fonts = all.filter(f => f.ko).sort((a, b) => (!!b.files.length - !!a.files.length) || a.n.localeCompare(b.n, 'ko'))
+  const all = await call('fonts'); all.forEach(regFont)
+  fonts = sortFonts(all.filter(f => f.ko))
   return all
 }
 async function needFonts(txt) { await Promise.all(fonts.filter(f => f.faces && txt.includes(f.f)).flatMap(f => f.faces.map(x => x.load().catch(() => 0)))) }
@@ -410,12 +411,14 @@ function many(p, ls) {
 function fontRow(l) {
   const q = el('div', 'fonts'); for (const [t, f] of [['느좋체R', FR], ['느좋체B', FB], ['명조B', FM], ['명조R', FMR]]) { const b = btn(t, () => { style('font', 'font-family', f, `'${f}'`); commit() }, l.font === f ? 'on' : ''); b.style.fontFamily = `"${f}"`; b.onmousedown = e => e.preventDefault(); q.append(b) }
   const s = el('select'); for (const f of fonts) { const o = el('option'); o.value = f.f; o.textContent = f.n; o.selected = f.f === l.font; s.append(o) }
-  s.onchange = async () => { await needFonts(s.value); style('font', 'font-family', s.value, `'${s.value}'`); commit() }
-  return [q, row('다른 글씨체', s)]
+  if (!fonts.some(f => f.f === l.font)) { const o = el('option'); o.value = l.font; o.textContent = l.font + ' (없음)'; o.selected = true; s.prepend(o) }
+  const use = async f => { await needFonts(f); style('font', 'font-family', f, `'${f}'`); commit() }
+  s.onchange = () => use(s.value)
+  return [q, row('다른 글씨체', s), ...(WEB ? [WEB.fontTools(use)] : [])]
 }
 function swapFont(l) { // 이 글상자의 글씨체를 작업 전체에서 다른 것으로
   const s = el('select'), o0 = el('option'); o0.textContent = '고르기'; o0.value = ''; s.append(o0); for (const f of fonts) { const o = el('option'); o.value = f.f; o.textContent = f.n; s.append(o) }
-  s.onchange = async () => { if (!s.value) return; endEdit(); await needFonts(s.value); const a = l.font, b = s.value; for (const sl of doc.slides) for (const x of sl.layers) if (x.t === 'text') { if (x.font === a) x.font = b; x.html = x.html.split(a).join(b) } commit(); all(); toast('모든 장에서 바꿨어요') }
+  s.onchange = async () => { if (!s.value) return; endEdit(); await needFonts(s.value); const a = l.font, b = s.value, re = new RegExp(`font-family:\\s*'?${a.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}'?(?=[";,])`, 'g'); for (const sl of doc.slides) for (const x of sl.layers) if (x.t === 'text') { if (x.font === a) x.font = b; x.html = x.html.replace(re, () => `font-family:'${b}'`) } commit(); all(); toast('모든 장에서 바꿨어요') }
   return row('모든 장에서 바꾸기', s)
 }
 function textPanel(p, l) {
@@ -472,5 +475,6 @@ const booted = (async () => {
   addEventListener('resize', () => { if (fit && !editing) stage() })
   addEventListener('dragover', e => { if ([...e.dataTransfer.types].includes('Files')) { e.preventDefault(); $('#drop').classList.add('on') } }); addEventListener('dragleave', e => { if (!e.relatedTarget) $('#drop').classList.remove('on') })
   try { pref = { ...pref, ...JSON.parse(await call('pref')) } } catch {}
+  addEventListener('jia-redraw', () => all())
   await loadFonts(); const ds = await docs(), d = ds.find(d => d.id === pref.last) || ds[0]; d ? await openDoc(d) : newDoc()
 })()
