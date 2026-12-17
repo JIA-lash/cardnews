@@ -3,7 +3,8 @@
 // 사진과 작업은 이 브라우저 안(IndexedDB)에만 있고 어디로도 보내지 않는다.
 ;(() => {
   const PW = 1080, PH = 1350, MAXPX = 2700, V = document.currentScript.src.split('?')[1] || ''
-  const FONTS = [['느좋체 B', 'neujot-b'], ['느좋체 R', 'neujot-r'], ['신야르체 B', 'shinyar-b'], ['신야르체 R', 'shinyar-r']]
+  const FONTS = [['기본 고딕', 'gothic-r'], ['기본 고딕 굵게', 'gothic-b'], ['기본 명조 굵게', 'myeongjo-b'], ['기본 명조', 'myeongjo-r']]
+  const FR = FONTS[0][0], OLD = { '느좋체 R': FONTS[0][0], '느좋체 B': FONTS[1][0], '신야르체 B': FONTS[2][0], '신야르체 R': FONTS[3][0] } // 12/17 전 연습용 작업에 쓰던 글씨체
   const fontURL = n => new URL(`fonts/${n}.woff2`, document.baseURI).href
   const fail = m => { throw new Error(m) }
 
@@ -126,7 +127,7 @@
   function openFonts() {
     const d = document.createElement('dialog'); d.id = 'dlgFonts'; d.innerHTML = '<div class="dhead"><h2>넣은 글씨체</h2><button>닫기</button></div><div class="flist"></div>'; d.querySelector('button').onclick = () => d.close(); d.onclose = () => { d.remove(); panel() }
     const draw = () => { const box = d.querySelector('.flist'); box.replaceChildren(); for (const n of mine.keys()) { const r = document.createElement('div'), t = document.createElement('span'), x = document.createElement('button'); t.textContent = n; t.style.fontFamily = `"${n}"`; x.textContent = '지우기'; x.className = 'warn'
-      x.onclick = async () => { if (!await ask(`'${n}' 글씨체를 지울까요? 이 글씨체로 쓴 글은 느좋체로 보여요.`)) return; await del('fonts', n); dropFace(n); mine.delete(n); all_(); mine.size ? draw() : d.close() }
+      x.onclick = async () => { if (!await ask(`'${n}' 글씨체를 지울까요? 이 글씨체로 쓴 글은 기본 고딕으로 보여요.`)) return; await del('fonts', n); dropFace(n); mine.delete(n); all_(); mine.size ? draw() : d.close() }
       r.append(t, x); box.append(r) } }
     draw(); document.body.append(d); d.showModal()
   }
@@ -141,7 +142,7 @@
   async function render(json) {
     const c = drawCard(JSON.parse(json)), pics = new Map()
     for (const im of c.querySelectorAll('img')) { const name = [...urls].find(([, u]) => u === im.src)?.[0] || fail('사진을 찾지 못했어요'); if (!pics.has(name)) pics.set(name, await dataURL(await get('images', name))); im.src = pics.get(name) }
-    let css = await cssText(); for (const [f, n] of FONTS) if (json.includes(f) || f === '느좋체 R') css += `@font-face{font-family:"${f}";src:url(${await fontData(n)}) format("woff2");font-weight:400}`
+    let css = await cssText(); for (const [f, n] of FONTS) if (json.includes(f) || f === FR) css += `@font-face{font-family:"${f}";src:url(${await fontData(n)}) format("woff2");font-weight:400}`
     for (const [f, { blob }] of mine) if (json.includes(f)) css += `@font-face{font-family:"${f}";src:url(${await once('f' + f, () => dataURL(blob))});font-weight:400}`
     const box = document.createElement('div'); box.setAttribute('xmlns', 'http://www.w3.org/1999/xhtml'); const st = document.createElement('style'); st.textContent = css; box.append(st, c)
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${PW}" height="${PH}"><foreignObject width="100%" height="100%">${new XMLSerializer().serializeToString(box)}</foreignObject></svg>`
@@ -174,7 +175,8 @@
     import: o => bring(o.path),
     frame: async o => { const c = await frame(o.path, o.t, o.keep ? MAXPX : 640); return o.keep ? store(c, false) : c.toDataURL('image/jpeg', .75) },
     save: o => put('docs', o.id, o.json),
-    list: async () => { if (!localStorage.jiaSeeded) { if (!(await keys('docs')).length) for (const d of samples()) await put('docs', d.id, JSON.stringify(d)); localStorage.jiaSeeded = 1 } return all('docs') },
+    list: async () => { if (!localStorage.jiaSeeded) { if (!(await keys('docs')).length) for (const d of samples()) await put('docs', d.id, JSON.stringify(d)); localStorage.jiaSeeded = 1 }
+      return (await all('docs')).map(j => /"id":"c-(guide|frame)"/.test(j) ? j.replace(/느좋체 [RB]|신야르체 [RB]/g, f => mine.has(f) ? f : OLD[f]) : j) },
     trash: o => del('docs', o.id),
     pref: () => localStorage.jiaPref || '{}', setPref: o => { localStorage.jiaPref = o.json },
     layerCopied: o => { lastCopy = o.text }, copyText: o => navigator.clipboard.writeText(o.text),
@@ -188,7 +190,7 @@
   }
   // 홈페이지 안에 끼워 넣으면 브라우저 기본 확인창이 막힐 수 있어 직접 만든다
   const ask = m => new Promise(ok => { const d = document.createElement('dialog'); d.className = 'ask'; const p = document.createElement('p'), y = document.createElement('button'), n = document.createElement('button'); p.textContent = m; y.textContent = '지우기'; y.className = 'warn'; n.textContent = '그대로 두기'; y.onclick = () => d.close('y'); n.onclick = () => d.close(''); d.onclose = () => { ok(d.returnValue === 'y'); d.remove() }; d.append(p, n, y); document.body.append(d); d.showModal() })
-  window.JIA_WEB = { ask, fontTools, addFonts, img: s => urls.get(s) || '', render, zip, tokens, get }
+  window.JIA_WEB = { base: FONTS.map(f => f[0]), ask, fontTools, addFonts, img: s => urls.get(s) || '', render, zip, tokens, get }
   const post = async m => { await ready; return (CMD[m.cmd] || (() => fail('모르는 명령: ' + m.cmd)))(m) }
   Object.defineProperty(window, 'webkit', { value: { messageHandlers: { app: { postMessage: post } } }, configurable: true })
 
@@ -220,7 +222,7 @@
 
   /* 처음 온 사람에게 보이는 연습용 작업과 빈 틀 */
   function samples() {
-    let n = 0; const R = '느좋체 R', B = '느좋체 B', M = '신야르체 B', id = () => 's' + (n++)
+    let n = 0; const [R, B, M] = FONTS.map(f => f[0]), id = () => 's' + (n++)
     const t = (y, html, o = {}) => ({ id: id(), t: 'text', st: 'text', html: html.replace(/\n/g, '<br>'), x: 80, y, font: R, size: 54, color: '#ffffff', lh: 1.34, ls: -.01, al: 'left', bg: '#ffffff', ba: 1, pv: .28, ph: .5, rad: 0, rot: 0, ...o })
     const box = (y, h, o) => t(y, h, { st: 'box', color: '#151515', ...o }), pop = (y, h, o) => box(y, h, { font: B, size: 60, bg: '#ffa01c', ...o }), big = (y, h, o) => t(y, h, { font: B, size: 140, lh: 1.14, ...o }), say = (y, h, o) => t(y, h, { font: M, size: 62, lh: 1.44, ...o })
     const s = (color, ...layers) => ({ id: id(), bg: { color }, layers }), or = x => `<span style="color:#ffa01c">${x}</span>`, now = Date.now()
@@ -247,7 +249,7 @@
     $$('#bUndo').title = k + 'Z'; $$('#bRedo').title = mac ? '⇧⌘Z' : 'Ctrl+Y'
     const help = document.createElement('dialog'); help.id = 'dlgHelp'
     const keysL = [['글 고치기', '두 번 누르기'], ['되돌리기', k + 'Z'], ['복사·붙여넣기', `${k}C · ${k}V`], ['하나 더', k + 'D'], ['조금씩 옮기기', '화살표 (Shift와 같이 누르면 크게)'], ['여러 개 고르기', 'Shift 누른 채 누르기'], ['안 붙고 자유롭게 끌기', (mac ? '⌘' : 'Ctrl') + ' 누른 채 끌기']]
-    help.innerHTML = `<div class="dhead"><h2>사용법</h2><button data-x>닫기</button></div><div class="help"><p>사진 위에 글만 얹으면 인스타에 올릴 크기(1080×1350)로 저장돼요.</p><ol><li><b>사진 넣기</b> 왼쪽 ‘사진·영상’에서 넣고 ‘배경으로’를 눌러요. 카드에 끌어다 놓아도 돼요.</li><li><b>글 넣기</b> 오른쪽에서 글상자 모양을 고르고 써요.</li><li><b>글씨체</b> 글을 고르고 ‘글씨체 추가’를 눌러 받은 ttf·otf 파일을 넣으면 내 글씨체를 쓸 수 있어요. 상업적으로 써도 되는 글씨체인지는 받은 곳에서 확인해 주세요.</li><li><b>맞추기</b> 끌면 간격이 숫자로 떠요. 오른쪽 ‘간격’ 칸에 숫자를 넣어도 돼요.</li><li><b>저장</b> 오른쪽 위 ‘전체 저장’. 압축 파일로 내려받아져요.</li></ol><table>${keysL.map(([a, c]) => `<tr><td>${a}</td><td>${c}</td></tr>`).join('')}</table><p class="warnbox"><b>작업과 사진, 넣은 글씨체는 이 컴퓨터의 이 브라우저에만 있어요.</b> 인터넷으로 보내지 않아요. 대신 방문 기록(쿠키·사이트 데이터)을 지우면 같이 사라지니, 중요한 작업은 ‘내 작업 → 파일로 보관’을 해 두세요. 넣은 글씨체는 그 파일에 안 들어가니 다른 컴퓨터에서는 한 번 더 넣어 주세요.</p><p class="hint">기본 글씨체: 느좋체 · 신야르체 (디셋, <a href="fonts/OFL.txt" target="_blank">SIL Open Font License</a>)</p></div>`
+    help.innerHTML = `<div class="dhead"><h2>사용법</h2><button data-x>닫기</button></div><div class="help"><p>사진 위에 글만 얹으면 인스타에 올릴 크기(1080×1350)로 저장돼요.</p><ol><li><b>사진 넣기</b> 왼쪽 ‘사진·영상’에서 넣고 ‘배경으로’를 눌러요. 카드에 끌어다 놓아도 돼요.</li><li><b>글 넣기</b> 오른쪽에서 글상자 모양을 고르고 써요.</li><li><b>글씨체</b> 글을 고르고 ‘글씨체 추가’를 눌러 받은 ttf·otf 파일을 넣으면 내 글씨체를 쓸 수 있어요. 상업적으로 써도 되는 글씨체인지는 받은 곳에서 확인해 주세요.</li><li><b>맞추기</b> 끌면 간격이 숫자로 떠요. 오른쪽 ‘간격’ 칸에 숫자를 넣어도 돼요.</li><li><b>저장</b> 오른쪽 위 ‘전체 저장’. 압축 파일로 내려받아져요.</li></ol><table>${keysL.map(([a, c]) => `<tr><td>${a}</td><td>${c}</td></tr>`).join('')}</table><p class="warnbox"><b>작업과 사진, 넣은 글씨체는 이 컴퓨터의 이 브라우저에만 있어요.</b> 인터넷으로 보내지 않아요. 대신 방문 기록(쿠키·사이트 데이터)을 지우면 같이 사라지니, 중요한 작업은 ‘내 작업 → 파일로 보관’을 해 두세요. 넣은 글씨체는 그 파일에 안 들어가니 다른 컴퓨터에서는 한 번 더 넣어 주세요.</p><p class="hint">기본 글씨체: 프리텐다드 · 나눔명조 (<a href="fonts/OFL.txt" target="_blank">SIL Open Font License</a>)</p></div>`
     document.body.append(help); help.querySelector('[data-x]').onclick = () => help.close()
     $$('#bNew').after(b('사용법', () => help.showModal()))
     $$('#dlgList .dhead h2').after(b('파일 불러오기', loadFile), b('지금 작업 파일로 보관', saveFile))

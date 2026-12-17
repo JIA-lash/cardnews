@@ -5,8 +5,8 @@ const uid = () => Math.random().toString(36).slice(2, 10), copy = o => JSON.pars
 // 웹 버전(web-only/bridge.js)이면 사진·글씨체 주소와 단축키 표시가 다르다
 const WEB = window.JIA_WEB, pic = s => WEB ? WEB.img(s) : '/img/' + s, MOD = !WEB || /Mac/.test(navigator.platform) ? '⌘' : 'Ctrl+'
 const ask = m => WEB ? WEB.ask(m) : Promise.resolve(confirm(m))
-const FR = '느좋체 R', FB = '느좋체 B'
-let FM = '신야르체 B', FMR = '신야르체 R'
+// 기본 글씨체 네 칸: 맥 앱은 지아 글씨체, 웹 버전은 누구나 쓰는 기본 글씨체(bridge.js)
+const [FR, FB, FM, FMR] = WEB ? WEB.base : ['느좋체 R', '느좋체 B', '신야르체 B', '신야르체 R']
 const COLORS = ['#ffffff', '#151515', '#ffa01c', '#ff4b3a', '#34d17c', '#fcf49f', '#8c8c8c'], SIG = { r: '#ff4332', y: '#ffa01c', g: '#34d17c' }
 let doc, cur = 0, sel = [], bgSel = false, z = .4, fit = true, undoS = [], redoS = [], base = '', fonts = [], pref = { styles: [], last: '' }, clip = null, editing = null, range = null, tab = 'slides', hover = null
 
@@ -380,7 +380,7 @@ function panel() {
 }
 function addPanel(p) {
   const g = el('div', 'styles')
-  for (const [n, o] of STYLES) { const b = btn('', () => addText(o)), s = el('span'); s.textContent = n; const q = T(o); s.style.cssText = `font-family:"${o.font === 'FM' ? FM : q.font}";font-size:${q.st === 'text' ? 17 : 15}px;color:${q.color};${q.st === 'text' ? '' : `background:${rgba(q.bg, q.ba)};border-radius:${q.st.startsWith('dm') ? 10 : 2}px`}`; b.append(s); g.append(b) }
+  for (const [n, o] of STYLES) { const b = btn('', () => addText(o)), s = el('span'); s.textContent = n; const q = T(o); s.style.cssText = `font-family:"${o.font === 'FM' ? FM : q.font}";font-size:${WEB && o.font === 'FM' ? 13.5 : q.st === 'text' ? 17 : 15}px;color:${q.color};${q.st === 'text' ? '' : `background:${rgba(q.bg, q.ba)};border-radius:${q.st.startsWith('dm') ? 10 : 2}px`}`; b.append(s); g.append(b) }
   ;(pref.styles || []).forEach((o, i) => { const b = btn('', () => addText(o.s)), s = el('span'), x = el('span', 'x'); s.textContent = o.n; s.style.cssText = `font-family:"${o.s.font}";font-size:15px;color:${o.s.color};${o.s.st === 'text' ? '' : `background:${rgba(o.s.bg, o.s.ba)}`}`; x.textContent = '×'; x.title = '내 스타일 지우기'; x.onclick = e => { e.stopPropagation(); pref.styles.splice(i, 1); savePref({}); panel() }; b.append(s, x); g.append(b) })
   const h = el('p', 'hint'); h.textContent = '누르면 카드에 들어가요. 글은 두 번 눌러서 고쳐요.'
   const b = el('div', 'btns'); b.append(btn('신호등 넣기', () => { endEdit(); const l = { id: uid(), t: 'sig', on: 'y', size: 30, x: 80, y: 84 }; S().layers.push(l); sel = [l.id]; commit(); stage(); panel() }))
@@ -409,7 +409,7 @@ function many(p, ls) {
   }
 }
 function fontRow(l) {
-  const q = el('div', 'fonts'); for (const [t, f] of [['느좋체R', FR], ['느좋체B', FB], ['명조B', FM], ['명조R', FMR]]) { const b = btn(t, () => { style('font', 'font-family', f, `'${f}'`); commit() }, l.font === f ? 'on' : ''); b.style.fontFamily = `"${f}"`; b.onmousedown = e => e.preventDefault(); q.append(b) }
+  const q = el('div', 'fonts'); for (const [t, f] of [[WEB ? '고딕' : '느좋체R', FR], [WEB ? '고딕 굵게' : '느좋체B', FB], [WEB ? '명조 굵게' : '명조B', FM], [WEB ? '명조' : '명조R', FMR]]) { const b = btn(t, () => { style('font', 'font-family', f, `'${f}'`); commit() }, l.font === f ? 'on' : ''); b.style.fontFamily = `"${f}"`; b.onmousedown = e => e.preventDefault(); q.append(b) }
   const s = el('select'); for (const f of fonts) { const o = el('option'); o.value = f.f; o.textContent = f.n; o.selected = f.f === l.font; s.append(o) }
   if (!fonts.some(f => f.f === l.font)) { const o = el('option'); o.value = l.font; o.textContent = l.font + ' (없음)'; o.selected = true; s.prepend(o) }
   const use = async f => { await needFonts(f); style('font', 'font-family', f, `'${f}'`); commit() }
