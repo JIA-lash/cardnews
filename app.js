@@ -473,7 +473,8 @@ const booted = (async () => {
   $('#sCopy').onclick = () => { call('copyText', { text: doc.slides.map((s, i) => `${i + 1}장\n${ordered(s).map(plain).join('\n')}`).join('\n\n') }); toast('복사했어요') }
   $('#fT').oninput = showFrame; $('#fUse').onclick = async () => { try { const m = await call('frame', { path: fr.m.video, t: +$('#fT').value, keep: true }); m.name = fr.m.name + ' 장면'; doc.media.unshift(m); $('#dlgFrame').close(); fr.then(m); side() } catch (e) { toast(e.message || e) } }
   addEventListener('resize', () => { if (fit && !editing) stage() })
-  addEventListener('dragover', e => { if ([...e.dataTransfer.types].includes('Files')) { e.preventDefault(); $('#drop').classList.add('on') } }); addEventListener('dragleave', e => { if (!e.relatedTarget) $('#drop').classList.remove('on') })
+  let dropT; const dropOff = () => { clearTimeout(dropT); $('#drop').classList.remove('on') }
+  addEventListener('dragover', e => { if ([...e.dataTransfer.types].includes('Files')) { e.preventDefault(); $('#drop').classList.add('on'); clearTimeout(dropT); dropT = setTimeout(dropOff, 300) } }); addEventListener('dragleave', e => { if (!e.relatedTarget) dropOff() }); addEventListener('drop', () => setTimeout(dropOff, 0), true); addEventListener('dragend', dropOff); addEventListener('mousedown', dropOff, true); addEventListener('keydown', e => { if (e.key === 'Escape') dropOff() }, true); addEventListener('blur', dropOff)
   try { pref = { ...pref, ...JSON.parse(await call('pref')) } } catch {}
   addEventListener('jia-redraw', () => all())
   await loadFonts(); const ds = await docs(), d = ds.find(d => d.id === pref.last) || ds[0]; d ? await openDoc(d) : newDoc()
