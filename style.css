@@ -94,3 +94,5 @@ dialog{border:0;border-radius:13px;padding:0;box-shadow:0 12px 50px #0005;color:
 #script div{display:flex;gap:14px;padding:10px 6px;border-bottom:1px solid var(--line)}#script div:hover{background:#f6f7f8}
 #script b{width:22px;color:var(--sub);flex:none}#script p{margin:0;white-space:pre-wrap;-webkit-user-select:text;user-select:text}
 .fbody{padding:18px;display:flex;flex-direction:column;align-items:center;gap:12px}.fbody img{height:52vh;max-width:80vw;object-fit:contain;background:#111;border-radius:8px}.fbody input{width:min(560px,70vw)}
+
+.sl .th{position:relative}.sl .vtag{position:absolute;left:4px;top:4px;background:#000b;color:#fff;font-style:normal;font-size:10px;padding:0 5px;border-radius:4px;z-index:2}

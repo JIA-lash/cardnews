@@ -125,7 +125,22 @@ function all() { side(); stage(); panel(); btns() }
 function zoomNow() { const s = $('#stage'); if (fit) z = clamp(Math.min((s.clientWidth - 52) / W, (s.clientHeight - 52) / H), .15, 1.2); $('#zoom').value = z * 100; $('#zoomT').textContent = Math.round(z * 100) + '%' }
 function stage() {
   zoomNow(); const p = $('#page'); p.style.width = W * z + 'px'; p.style.height = H * z + 'px'
-  const c = drawCard(S()); c.style.transform = `scale(${z})`; $('#card').replaceChildren(c); over()
+  const c = drawCard(S()); c.style.transform = `scale(${z})`; liveVideo(c, S().bg); $('#card').replaceChildren(c); over()
+}
+// 영상 배경: 무대 카드에서만 실제로 움직인다 (목록·작은 그림은 고른 장면 사진)
+let liveV = null
+function liveVideo(c, b) {
+  if (!b.video || !WEB?.vurl) { if (liveV) { liveV.pause(); liveV = null } return }
+  const im = c.querySelector('.bgw img'); if (!im) return
+  const vs = b.vs || 0, end = vs + (b.vd || 15)
+  if (!liveV || liveV.dataset.id !== b.video) {
+    liveV?.pause(); const v = liveV = document.createElement('video'); v.dataset.id = b.video; v.muted = true; v.playsInline = true; v.preload = 'auto'
+    v.ontimeupdate = () => { if (v.currentTime >= +v.dataset.end || v.currentTime < +v.dataset.vs - .3) v.currentTime = +v.dataset.vs }
+    v.onended = () => { v.currentTime = +v.dataset.vs; v.play().catch(() => {}) }
+    WEB.vurl(b.video).then(u => { if (liveV !== v) return; v.src = u; v.currentTime = +v.dataset.vs; v.play().catch(() => {}) }, e => { if (liveV === v) { liveV = null; toast(e.message || e, 6000) } })
+  }
+  const v = liveV; if (v.dataset.vs !== String(vs)) { v.dataset.vs = vs; if (v.readyState) v.currentTime = vs } v.dataset.end = end
+  v.style.cssText = im.style.cssText; im.after(v)
 }
 // 고른 것 하나만 다시 그린다 (글을 쓰는 중이면 글은 건드리지 않는다)
 function redraw(l) {
@@ -230,7 +245,7 @@ function side() {
   const box = $('#slides'), top = box.scrollTop; box.replaceChildren(); doc.slides.forEach((s, i) => box.append(slideItem(s, i))); box.scrollTop = top
 }
 function slideItem(s, i) {
-  const e = el('div', 'sl' + (i === cur ? ' on' : '')), n = el('span'), th = el('div', 'th'), a = el('div', 'act'); n.textContent = i + 1; th.append(drawCard(s)); e.draggable = true
+  const e = el('div', 'sl' + (i === cur ? ' on' : '')), n = el('span'), th = el('div', 'th'), a = el('div', 'act'); n.textContent = i + 1; th.append(...thumbIn(s)); e.draggable = true
   a.append(btn('복제', ev => { ev.stopPropagation(); endEdit(); const c = copy(s); c.id = uid(); c.layers.forEach(l => l.id = uid()); doc.slides.splice(i + 1, 0, c); cur = i + 1; sel = []; commit(); all() }))
   if (doc.slides.length > 1) a.append(btn('지우기', ev => { ev.stopPropagation(); endEdit(); doc.slides.splice(i, 1); cur = clamp(cur > i ? cur - 1 : cur, 0, doc.slides.length - 1); sel = []; commit(); all(); toast('지웠어요. ' + MOD + 'Z로 되돌릴 수 있어요') }, 'warn'))
   e.append(n, th, a); e.onclick = () => go(i)
@@ -241,7 +256,8 @@ function slideItem(s, i) {
   return e
 }
 let dragI = null; const marks = () => document.querySelectorAll('.sl').forEach(x => x.classList.remove('to', 'end'))
-function thumb(i) { if (tab !== 'slides') return; const t = $('#slides').children[i]?.querySelector('.th'); if (t) t.replaceChildren(drawCard(doc.slides[i])) }
+function thumb(i) { if (tab !== 'slides') return; const t = $('#slides').children[i]?.querySelector('.th'); if (t) t.replaceChildren(...thumbIn(doc.slides[i])) }
+const thumbIn = s => { const c = [drawCard(s)]; if (s.bg.video) { const t = el('em', 'vtag'); t.textContent = '영상'; c.push(t) } return c }
 function go(i) { endEdit(); cur = clamp(i, 0, doc.slides.length - 1); sel = []; bgSel = false; hover = null; [...$('#slides').children].forEach((e, k) => e.classList.toggle('on', k === cur)); $('#slides').children[cur]?.scrollIntoView({ block: 'nearest' }); stage(); panel() }
 function addSlide() { endEdit(); doc.slides.splice(cur + 1, 0, newSlide()); cur++; sel = []; commit(); all(); $('#slides').children[cur].scrollIntoView({ block: 'nearest' }) }
 function mediaList() {
@@ -253,7 +269,8 @@ function mediaList() {
     a.append(btn('배경으로', () => use(setBg)), btn('위에 붙이기', () => use(m => addImg(m)))); e.append(a); box.append(e)
   }
 }
-function setBg(m) { endEdit(); const b = S().bg; Object.assign(b, { src: m.src, w: m.w, h: m.h, x: .5, y: .5, z: 1, dim: b.dim ?? .3 }); sel = []; commit(); stage(); panel() }
+function setBg(m) { endEdit(); const b = S().bg; Object.assign(b, { src: m.src, w: m.w, h: m.h, x: .5, y: .5, z: 1, dim: b.dim ?? .3 }); for (const k of ['video', 'vs', 'vd', 'vdur', 'mute']) delete b[k]; if (m.video) Object.assign(b, { video: m.video, vs: m.vs, vd: m.vd, vdur: m.dur }); sel = []; commit(); stage(); panel() }
+const MAXV = 60 // 인스타 캐러셀 영상 한 장 길이 상한
 function addImg(m, at) { endEdit(); const w = Math.min(760, m.w), l = { id: uid(), t: 'img', src: m.src, w, h: Math.round(w * m.h / m.w), rad: 0, rot: 0 }; l.x = Math.round((W - w) / 2); l.y = Math.round((H - l.h) / 2); S().layers.push(l); sel = [l.id]; commit(); stage(); panel() }
 async function pick() { importPaths(await call('pick')) }
 async function importPaths(ps, use) {
@@ -266,7 +283,7 @@ async function importPaths(ps, use) {
 }
 let fr = null
 function pickFrame(m, then) {
-  fr = { m, then, busy: false }; const t = $('#fT'); t.max = Math.max(0, m.dur - .1); t.value = m.dur / 2; $('#fImg').src = pic(m.src); $('#dlgFrame').showModal(); showFrame()
+  fr = { m, then, busy: false }; $('#fVid').style.display = WEB?.vurl && then === setBg ? '' : 'none'; const t = $('#fT'); t.max = Math.max(0, m.dur - .1); t.value = m.dur / 2; $('#fImg').src = pic(m.src); $('#dlgFrame').showModal(); showFrame()
 }
 async function showFrame() { if (fr.busy) { fr.again = true; return } fr.busy = true; const t = +$('#fT').value; $('#fTx').textContent = t.toFixed(1) + '초'; try { $('#fImg').src = await call('frame', { path: fr.m.video, t }) } catch (e) { toast(e.message || e) } fr.busy = false; if (fr.again) { fr.again = false; showFrame() } }
 
@@ -388,8 +405,12 @@ function addPanel(p) {
 }
 function bgPanel(p) {
   const b = S().bg, up = (k, v) => { b[k] = v; stage() }, bs = el('div', 'btns')
-  bs.append(btn('사진 바꾸기', () => { tab = 'media'; side(); toast('왼쪽 사진에 마우스를 올리고 배경으로를 눌러 주세요') })); if (b.src) bs.append(btn('사진 빼기', () => { delete b.src; b.dim = 0; b.gb = 0; commit(); stage() }))
+  bs.append(btn('사진 바꾸기', () => { tab = 'media'; side(); toast('왼쪽 사진에 마우스를 올리고 배경으로를 눌러 주세요') })); if (b.src) bs.append(btn(b.video ? '영상 빼기' : '사진 빼기', () => { for (const k of ['src', 'video', 'vs', 'vd', 'vdur', 'mute']) delete b[k]; b.dim = 0; b.gb = 0; commit(); stage() }))
   const s = sec('배경', bs)
+  if (b.video) { const d = b.vdur || 60, h = el('p', 'hint'); h.textContent = `영상이에요. 저장하면 이 장은 MP4로 나와요(인스타 캐러셀 영상은 ${MAXV}초까지). 길이만큼 저장 시간이 걸려요.`
+    s.append(slider('시작 (초)', b.vs || 0, 0, Math.max(0, Math.floor((d - .5) * 10) / 10), .1, v => { b.vs = v; b.vd = Math.min(b.vd || 15, Math.max(.5, d - v)); stage() }), slider('길이 (초)', b.vd || 15, .5, Math.min(MAXV, Math.floor(d * 10) / 10), .1, v => { b.vd = Math.min(v, d - (b.vs || 0)); stage() }),
+      row('소리', seg([[false, '켜기'], [true, '끄기']], !!b.mute, v => b.mute = v)), h)
+    bs.append(btn('영상 멈추고 사진으로', () => { for (const k of ['video', 'vs', 'vd', 'vdur', 'mute']) delete b[k]; commit(); stage(); panel(); toast('고른 장면만 사진으로 남겼어요') })) }
   if (b.src) s.append(slider('어둡게', Math.round((b.dim || 0) * 100), 0, 95, 1, v => up('dim', v / 100)), slider('아래 어둡게', Math.round((b.gb || 0) * 100), 0, 100, 1, v => up('gb', v / 100)), slider('위 어둡게', Math.round((b.gt || 0) * 100), 0, 100, 1, v => up('gt', v / 100)),
     slider('확대', Math.round((b.z || 1) * 100), 100, 400, 1, v => up('z', v / 100)), slider('좌우 위치', Math.round((b.x ?? .5) * 100), 0, 100, 1, v => up('x', v / 100)), slider('위아래 위치', Math.round((b.y ?? .5) * 100), 0, 100, 1, v => up('y', v / 100)),
     slider('색 진하기', Math.round((b.sat ?? 1) * 100), 0, 200, 1, v => up('sat', v / 100)), slider('흐리게', b.blur || 0, 0, 60, 1, v => up('blur', v)), slider('위아래 검정 띠', b.bar || 0, 0, 450, 5, v => up('bar', v)))
@@ -471,6 +492,7 @@ const booted = (async () => {
   for (const b of $('#tabs').children) b.onclick = () => { endEdit(); tab = b.dataset.v; side() }
   document.querySelectorAll('[data-x]').forEach(b => b.onclick = () => b.closest('dialog').close())
   $('#sCopy').onclick = () => { call('copyText', { text: doc.slides.map((s, i) => `${i + 1}장\n${ordered(s).map(plain).join('\n')}`).join('\n\n') }); toast('복사했어요') }
+  $('#fVid').onclick = async () => { try { const t = +$('#fT').value, m = await call('frame', { path: fr.m.video, t, keep: true }); Object.assign(m, { name: fr.m.name + ' 영상', video: fr.m.video, dur: fr.m.dur, vs: 0, vd: Math.round(Math.min(MAXV, fr.m.dur) * 10) / 10 }); $('#dlgFrame').close(); setBg(m); toast('영상을 배경으로 넣었어요. 저장하면 이 장은 MP4 영상으로 나와요', 5000) } catch (e) { toast(e.message || e) } }
   $('#fT').oninput = showFrame; $('#fUse').onclick = async () => { try { const m = await call('frame', { path: fr.m.video, t: +$('#fT').value, keep: true }); m.name = fr.m.name + ' 장면'; doc.media.unshift(m); $('#dlgFrame').close(); fr.then(m); side() } catch (e) { toast(e.message || e) } }
   addEventListener('resize', () => { if (fit && !editing) stage() })
   let dropT; const dropOff = () => { clearTimeout(dropT); $('#drop').classList.remove('on') }

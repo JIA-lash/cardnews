@@ -70,6 +70,9 @@
     const png = !/jpe?g/i.test(b.type) && seeThrough(im, im.width, im.height)
     return { ...await store(shrink(im, im.width, im.height, MAXPX), png), name: title }
   }
+  // 영상 배경: 원래 영상 파일 주소 (이 브라우저 안에서만)
+  const vurls = new Map()
+  async function vurl(id) { if (!vurls.has(id)) { const f = files.get(id) || await get('videos', id); if (!f) fail('영상 파일이 이 컴퓨터에 없어요. 영상을 다시 넣어 주세요'); vurls.set(id, URL.createObjectURL(f)) } return vurls.get(id) }
   const tokens = fs => [...fs].map(f => { const id = uid(); files.set(id, f); return id })
   const choose = (accept, multiple) => new Promise(ok => { const i = document.createElement('input'); i.type = 'file'; i.accept = accept; i.multiple = multiple; i.onchange = () => ok([...i.files]); i.oncancel = () => ok([]); i.click() })
 
@@ -155,6 +158,41 @@
     }
     return toBlob(cv, 'image/png')
   }
+  /* 영상 배경인 장: 영상 위에 글·어둡게를 얹어 MP4로 녹화한다 (길이만큼 시간이 걸린다) */
+  const MIMES = ['video/mp4;codecs=avc1.640028,mp4a.40.2', 'video/mp4;codecs=avc1,mp4a.40.2', 'video/mp4;codecs=avc1', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm']
+  async function renderVideo(json, label) {
+    if (!window.MediaRecorder) fail('이 브라우저는 영상 저장이 안 돼요. 크롬에서 열어 주세요')
+    const sl = JSON.parse(json), b = sl.bg, top = { ...sl, bg: { color: 'transparent', dim: b.dim, gb: b.gb, gt: b.gt } }
+    const over = await createImageBitmap(await render(JSON.stringify(top)))
+    const v = document.createElement('video'); v.playsInline = true; v.preload = 'auto'; v.src = await vurl(b.video)
+    await new Promise((ok, no) => { v.onloadeddata = ok; v.onerror = () => no(new Error('영상을 열지 못했어요. MP4(H.264)로 저장해서 다시 넣어 주세요')); setTimeout(() => no(new Error('영상을 여는 데 너무 오래 걸려요')), 30000) })
+    const vs = Math.min(b.vs || 0, Math.max(0, v.duration - .5)), end = Math.min(v.duration, vs + Math.min(60, b.vd || 15))
+    await new Promise(ok => { v.onseeked = ok; v.currentTime = vs })
+    const cv = canvas(PW, PH), g = cv.getContext('2d'), bar = b.bar || 0, hh = PH - bar * 2
+    const draw = () => {
+      g.filter = 'none'; g.globalAlpha = 1; g.fillStyle = b.color || '#111'; g.fillRect(0, 0, PW, PH)
+      const k = Math.max(PW / v.videoWidth, hh / v.videoHeight) * (b.z || 1), iw = v.videoWidth * k, ih = v.videoHeight * k, x = (PW - iw) * (b.x ?? .5), y = bar + (hh - ih) * (b.y ?? .5)
+      g.save(); g.beginPath(); g.rect(0, bar, PW, hh); g.clip(); g.filter = `${b.blur ? `blur(${b.blur}px) ` : ''}saturate(${b.sat ?? 1}) brightness(${b.br ?? 1})`
+      if (b.blur) { g.translate(x + iw / 2, y + ih / 2); g.scale(1.12, 1.12); g.translate(-(x + iw / 2), -(y + ih / 2)) }
+      g.drawImage(v, x, y, iw, ih); g.restore(); g.filter = 'none'; g.drawImage(over, 0, 0)
+    }
+    draw()
+    const st = cv.captureStream(30); let ac = null
+    if (!b.mute) try { ac = new AudioContext(); const d = ac.createMediaStreamDestination(); ac.createMediaElementSource(v).connect(d); d.stream.getAudioTracks().forEach(t => st.addTrack(t)) } catch { ac = null }
+    if (!ac) v.muted = true
+    const mime = MIMES.find(m => MediaRecorder.isTypeSupported(m)) || '', rec = new MediaRecorder(st, { mimeType: mime, videoBitsPerSecond: 10e6, audioBitsPerSecond: 160e3 }), parts = []
+    rec.ondataavailable = e => e.data.size && parts.push(e.data)
+    const done = new Promise(ok => { rec.onstop = ok })
+    rec.start(1000)
+    try { await v.play() } catch { v.muted = true; await v.play().catch(() => fail('영상을 재생하지 못했어요')) }
+    await new Promise(ok => {
+      const left = () => toast(`${label} 영상 만드는 중… ${Math.max(0, Math.ceil(end - v.currentTime))}초 남았어요 (이 창을 띄워 두세요)`, 3000)
+      let t0 = 0; const tick = () => { draw(); if (performance.now() - t0 > 900) { t0 = performance.now(); left() } if (v.currentTime >= end || v.ended) return ok(); v.requestVideoFrameCallback ? v.requestVideoFrameCallback(tick) : requestAnimationFrame(tick) }
+      tick(); v.onended = ok
+    })
+    v.pause(); draw(); rec.stop(); await done; st.getTracks().forEach(t => t.stop()); ac?.close(); over.close(); v.removeAttribute('src'); v.load()
+    return { blob: new Blob(parts, { type: mime.split(';')[0] || 'video/webm' }), ext: mime.startsWith('video/mp4') ? '.mp4' : '.webm' }
+  }
   const CRC = new Uint32Array(256).map((_, n) => { for (let k = 0; k < 8; k++) n = n & 1 ? 0xEDB88320 ^ (n >>> 1) : n >>> 1; return n })
   async function zip(list) {
     const out = [], dir = []; let at = 0; const enc = new TextEncoder(), now = new Date(), tm = now.getHours() << 11 | now.getMinutes() << 5 | now.getSeconds() >> 1, dt = now.getFullYear() - 1980 << 9 | now.getMonth() + 1 << 5 | now.getDate()
@@ -183,14 +221,16 @@
     fonts: async () => { const ks = await keys('fonts'), vs = await all('fonts'); ks.forEach((k, i) => mine.set(k, vs[i])); return [...FONTS.map(([f, n]) => ({ f, n: f, ko: true, files: [{ i: fontURL(n), w: 400 }] })), ...[...mine].map(([n, v]) => asFont(n, v.blob))] },
     pick: async () => tokens(await choose('image/*,video/*,.heic,.heif,.mov', true)),
     export: async o => {
-      const out = []; for (let i = 0; i < o.slides.length; i++) { out.push([safe(o.names[i]) + '.png', await render(o.slides[i])]); exported(i + 1, o.slides.length) }
+      const out = []; for (let i = 0; i < o.slides.length; i++) {
+        if (JSON.parse(o.slides[i]).bg?.video) { const r = await renderVideo(o.slides[i], `${i + 1}장`); out.push([safe(o.names[i]) + r.ext, r.blob]) } else out.push([safe(o.names[i]) + '.png', await render(o.slides[i])])
+        exported(i + 1, o.slides.length) }
       if (out.length === 1) down(out[0][1], out[0][0]); else down(await zip(out), safe(o.name) + '.zip')
       return true
     }
   }
   // 홈페이지 안에 끼워 넣으면 브라우저 기본 확인창이 막힐 수 있어 직접 만든다
   const ask = m => new Promise(ok => { const d = document.createElement('dialog'); d.className = 'ask'; const p = document.createElement('p'), y = document.createElement('button'), n = document.createElement('button'); p.textContent = m; y.textContent = '지우기'; y.className = 'warn'; n.textContent = '그대로 두기'; y.onclick = () => d.close('y'); n.onclick = () => d.close(''); d.onclose = () => { ok(d.returnValue === 'y'); d.remove() }; d.append(p, n, y); document.body.append(d); d.showModal() })
-  window.JIA_WEB = { base: FONTS.map(f => f[0]), ask, fontTools, addFonts, img: s => urls.get(s) || '', render, zip, tokens, get }
+  window.JIA_WEB = { base: FONTS.map(f => f[0]), ask, fontTools, addFonts, img: s => urls.get(s) || '', render, renderVideo, vurl, zip, tokens, get }
   const post = async m => { await ready; return (CMD[m.cmd] || (() => fail('모르는 명령: ' + m.cmd)))(m) }
   Object.defineProperty(window, 'webkit', { value: { messageHandlers: { app: { postMessage: post } } }, configurable: true })
 
@@ -249,7 +289,7 @@
     $$('#bUndo').title = k + 'Z'; $$('#bRedo').title = mac ? '⇧⌘Z' : 'Ctrl+Y'
     const help = document.createElement('dialog'); help.id = 'dlgHelp'
     const keysL = [['글 고치기', '두 번 누르기'], ['되돌리기', k + 'Z'], ['복사·붙여넣기', `${k}C · ${k}V`], ['하나 더', k + 'D'], ['조금씩 옮기기', '화살표 (Shift와 같이 누르면 크게)'], ['여러 개 고르기', 'Shift 누른 채 누르기'], ['안 붙고 자유롭게 끌기', (mac ? '⌘' : 'Ctrl') + ' 누른 채 끌기']]
-    help.innerHTML = `<div class="dhead"><h2>사용법</h2><button data-x>닫기</button></div><div class="help"><p>사진 위에 글만 얹으면 인스타에 올릴 크기(1080×1350)로 저장돼요.</p><ol><li><b>사진 넣기</b> 왼쪽 ‘사진·영상’에서 넣고 ‘배경으로’를 눌러요. 카드에 끌어다 놓아도 돼요.</li><li><b>글 넣기</b> 오른쪽에서 글상자 모양을 고르고 써요.</li><li><b>글씨체</b> 글을 고르고 ‘글씨체 추가’를 눌러 받은 ttf·otf 파일을 넣으면 내 글씨체를 쓸 수 있어요. 상업적으로 써도 되는 글씨체인지는 받은 곳에서 확인해 주세요.</li><li><b>맞추기</b> 끌면 간격이 숫자로 떠요. 오른쪽 ‘간격’ 칸에 숫자를 넣어도 돼요.</li><li><b>저장</b> 오른쪽 위 ‘전체 저장’. 압축 파일로 내려받아져요.</li></ol><table>${keysL.map(([a, c]) => `<tr><td>${a}</td><td>${c}</td></tr>`).join('')}</table><p class="warnbox"><b>작업과 사진, 넣은 글씨체는 이 컴퓨터의 이 브라우저에만 있어요.</b> 인터넷으로 보내지 않아요. 대신 방문 기록(쿠키·사이트 데이터)을 지우면 같이 사라지니, 중요한 작업은 ‘내 작업 → 파일로 보관’을 해 두세요. 넣은 글씨체는 그 파일에 안 들어가니 다른 컴퓨터에서는 한 번 더 넣어 주세요.</p><p class="hint">기본 글씨체: 프리텐다드 · 나눔명조 (<a href="fonts/OFL.txt" target="_blank">SIL Open Font License</a>)</p></div>`
+    help.innerHTML = `<div class="dhead"><h2>사용법</h2><button data-x>닫기</button></div><div class="help"><p>사진 위에 글만 얹으면 인스타에 올릴 크기(1080×1350)로 저장돼요.</p><ol><li><b>사진 넣기</b> 왼쪽 ‘사진·영상’에서 넣고 ‘배경으로’를 눌러요. 카드에 끌어다 놓아도 돼요.</li><li><b>영상 넣기</b> 영상을 ‘배경으로’ 넣으면 장면 고르는 창이 떠요. ‘영상 그대로 쓰기’를 누르면 카드 안에서 영상이 움직이고, 저장하면 그 장만 MP4 영상으로 나와요. 시작·길이·소리는 오른쪽 ‘배경’에서 정해요(60초까지).</li><li><b>글 넣기</b> 오른쪽에서 글상자 모양을 고르고 써요.</li><li><b>글씨체</b> 글을 고르고 ‘글씨체 추가’를 눌러 받은 ttf·otf 파일을 넣으면 내 글씨체를 쓸 수 있어요. 상업적으로 써도 되는 글씨체인지는 받은 곳에서 확인해 주세요.</li><li><b>맞추기</b> 끌면 간격이 숫자로 떠요. 오른쪽 ‘간격’ 칸에 숫자를 넣어도 돼요.</li><li><b>저장</b> 오른쪽 위 ‘전체 저장’. 압축 파일로 내려받아져요.</li></ol><table>${keysL.map(([a, c]) => `<tr><td>${a}</td><td>${c}</td></tr>`).join('')}</table><p class="warnbox"><b>작업과 사진, 넣은 글씨체는 이 컴퓨터의 이 브라우저에만 있어요.</b> 인터넷으로 보내지 않아요. 대신 방문 기록(쿠키·사이트 데이터)을 지우면 같이 사라지니, 중요한 작업은 ‘내 작업 → 파일로 보관’을 해 두세요. 넣은 글씨체는 그 파일에 안 들어가니 다른 컴퓨터에서는 한 번 더 넣어 주세요.</p><p class="hint">기본 글씨체: 프리텐다드 · 나눔명조 (<a href="fonts/OFL.txt" target="_blank">SIL Open Font License</a>)</p></div>`
     document.body.append(help); help.querySelector('[data-x]').onclick = () => help.close()
     $$('#bNew').after(b('사용법', () => help.showModal()))
     $$('#dlgList .dhead h2').after(b('파일 불러오기', loadFile), b('지금 작업 파일로 보관', saveFile))

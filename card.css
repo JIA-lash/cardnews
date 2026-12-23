@@ -1,7 +1,7 @@
 .card{position:relative;width:1080px;height:1350px;overflow:hidden;background:#111;font-kerning:normal;-webkit-font-smoothing:antialiased;-webkit-text-size-adjust:none}
 .card *{box-sizing:border-box}
 .card .bgw{position:absolute;left:0;right:0;overflow:hidden}
-.card .bgw img{position:absolute;max-width:none;display:block}
+.card .bgw img,.card .bgw video{position:absolute;max-width:none;display:block}
 .card .shade{position:absolute;inset:0;pointer-events:none}
 .card .ly{position:absolute;margin:0;transform-origin:50% 50%}
 .card .tx{width:max-content;white-space:pre;word-break:keep-all;overflow-wrap:break-word}
